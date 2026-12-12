@@ -11,7 +11,7 @@
 #include <string.h>
 #include "bd_lvgl9.h"
 
-extern "C" const bd_ui_desc BD_UI = {"ledger", "0.1", 1};
+extern "C" const bd_ui_desc BD_UI = {"ledger", "0.2", 1};
 
 LV_FONT_DECLARE(lg_c300_220);   // digits . - : only
 LV_FONT_DECLARE(lg_c300_160);
@@ -1156,7 +1156,7 @@ static void build_splash(lv_obj_t *scr) {
   tag(n, "info.unofficial");
   lv_obj_set_pos(n, 24, 344);
   rule(g_splash, 24, 426, 752, 2, INK);
-  lv_obj_set_pos(text(g_splash, &lg_mono_13, INK, "VERSION 0.1"), 24, 440);
+  lv_obj_set_pos(text(g_splash, &lg_mono_13, INK, "VERSION 0.2"), 24, 440);
   g_splash_until = 0;   // set on the first tick: the UI starts ~2.5 s after boot
 }
 
