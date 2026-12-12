@@ -21,5 +21,3 @@ N3    partial   on Settings (Machine update); no banner
 N4    missing
 U2    missing
 U3    missing   no display settings
-X8    missing   Brewdeck updates: from the start-up options (hold 5 s at start)
-X9    missing   other interfaces: from the start-up options (hold 5 s at start)

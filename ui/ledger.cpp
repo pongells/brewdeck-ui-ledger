@@ -1,7 +1,8 @@
 // Ledger: a light, printed-looking UI for Gaggiuino machines, on the Brewdeck core (LVGL 9).
 // Paper background, black ink, one red accent; the one number that matters huge, the rest as a ledger of rows
 // with dotted leaders. Screens: Ready (temperature, settings, the profile's plan), Brewing (time, weight, chart),
-// Profiles (pick one), an editor for brew temperature / stop weight, and a splash with the not-affiliated line.
+// Steam, Profiles (pick one), an editor for brew temperature / stop weight, Settings (Wi-Fi, the machine address,
+// Software: Brewdeck releases and the other interfaces), and a splash with the not-affiliated line.
 // Everything runs on the UI task (see brewdeck_core.h). Build: ./emu.sh (emulator) or ./fw.sh <env> (firmware).
 #include <math.h>
 #include <stdio.h>
@@ -1360,6 +1361,8 @@ static void build_kbd(lv_obj_t *scr) {
 static Header g_gh;
 static lv_obj_t *g_set;
 static Row g_gr_wifi, g_gr_addr, g_gr_ip, g_gr_ver, g_gr_up, g_gr_fw, g_gr_mscr, g_gr_upd;
+static void open_software(lv_event_t *e);
+static bool release_available(void);
 
 static const char *reset_text(bd_reset r) {
   switch (r) {
@@ -1381,8 +1384,11 @@ static void settings_update(void) {
   row_set(&g_gr_wifi, b);
   row_set(&g_gr_addr, n->machine_addr[0] ? n->machine_addr : DASH);
   row_set(&g_gr_ip, n->screen_ip[0] ? n->screen_ip : DASH);
-  snprintf(b, sizeof b, "%s%score %s", BD_UI.version, DOT, c->version[0] ? c->version : c->build);
+  const bool avail = release_available();
+  snprintf(b, sizeof b, "Ledger %s%score %s%s", BD_UI.version, DOT, c->version[0] ? c->version : c->build,
+           avail ? " \xC2\xB7 a newer Brewdeck is out" : "");
   row_set(&g_gr_ver, b);
+  lv_obj_set_style_text_color(g_gr_ver.val, avail ? ACCENT : INK, 0);
   const uint32_t up = c->uptime_s;
   if (up < 3600) snprintf(b, sizeof b, "%lu min%s%s", (unsigned long)(up / 60), DOT, reset_text(c->reset));
   else snprintf(b, sizeof b, "%lu h %lu min%s%s", (unsigned long)(up / 3600), (unsigned long)(up / 60 % 60), DOT, reset_text(c->reset));
@@ -1415,7 +1421,7 @@ static void build_settings(lv_obj_t *scr) {
   row_init(&g_gr_wifi, col, "Wi-Fi", true, open_wifi);
   row_init(&g_gr_addr, col, "Machine address", true, open_addr);
   row_init(&g_gr_ip, col, "Screen address", false, NULL);
-  row_init(&g_gr_ver, col, "Ledger", false, NULL);
+  row_init(&g_gr_ver, col, "Software", true, open_software);
   row_init(&g_gr_up, col, "Running for", false, NULL);
   row_init(&g_gr_fw, col, "Machine firmware", false, NULL);
   row_init(&g_gr_mscr, col, "Machine screen, web UI", false, NULL);
@@ -1423,6 +1429,7 @@ static void build_settings(lv_obj_t *scr) {
   tag(g_gr_wifi.row, "action.wifi_settings");
   tag(g_gr_addr.row, "action.machine_address");
   tag(g_gr_upd.val, "info.update");
+  tag(g_gr_ver.row, "action.interface");
   Row *rows[] = {&g_gr_wifi, &g_gr_addr, &g_gr_ip, &g_gr_ver, &g_gr_up, &g_gr_fw, &g_gr_mscr, &g_gr_upd};
   for (Row *r : rows) { r->w = 752; lv_obj_set_width(r->row, 752); one_line(r->val, 480); row_fit(r); }
   lv_obj_t *n = text(g_set, &lg_400_17, MUTED, "Unofficial: not made by or affiliated with the Gaggiuino project.");
@@ -1434,6 +1441,279 @@ static void build_settings(lv_obj_t *scr) {
   tag(button(bar, "Close", close_layer, g_set), "action.close");
   lv_obj_add_flag(g_set, LV_OBJ_FLAG_HIDDEN);
 }
+
+// ---- Software: Brewdeck releases and the interfaces -----------------------------------------------------------------
+// From Settings > Software: what runs, the newest Brewdeck release (Install, tapped twice) and the interfaces it
+// offers on this board (BD_HAS_RELEASES / BD_HAS_UI_CATALOG). A row opens an interface's page: its pictures, what it
+// is, and Install (tapped twice). Installing restarts the screen into it (the update page shows the progress); a UI
+// with no way back is left by holding the screen 5 s while it starts. The list comes with the core's first check,
+// 90 s after a start (Check now asks at once); on a board without updates over Wi-Fi it stays empty.
+#if defined(BD_HAS_RELEASES) && defined(BD_HAS_UI_CATALOG)
+#define PV_W 320
+#define PV_H 192
+#define PV_N 3   // Ready, Brewing, Steam
+static Header g_swh, g_sdh;
+static lv_obj_t *g_sw, *g_swlist, *g_swempty, *g_swcheck, *g_swinst, *g_swd, *g_sd_title, *g_sd_about, *g_sd_img,
+    *g_sd_nopic, *g_sd_pic[PV_N], *g_sd_inst;
+static Row g_swr_run, g_swr_rel, g_sdr_size, g_sdr_from;
+static Row g_swrows[BD_MAX_UIS];
+static int g_sd_sel = -1, g_sd_frame, g_sd_nf;
+static char g_sd_name[16], g_sd_px_name[16];   // the interface shown, and whose pictures are in g_sd_px
+static uint16_t *g_sd_px;                       // its pictures (PSRAM, PV_N frames at most)
+static lv_image_dsc_t g_sd_dsc;
+static uint32_t g_swinst_at, g_sdinst_at, g_sw_seen;   // "Tap again" (3 s); the release data shown
+
+static bool release_available(void) {
+  const bd_release *r = bd_release_info();
+  return r->state == BD_RELEASE_AVAILABLE && !r->installing;
+}
+static void mb(char *b, size_t n, uint32_t bytes) { snprintf(b, n, "%.1f MB", bytes / 1048576.0f); }
+static void arm(lv_obj_t *btn, const char *t, bool armed) {
+  set_text(lv_obj_get_child(btn, 0), t);
+  lv_obj_set_style_text_color(lv_obj_get_child(btn, 0), armed ? ACCENT : INK, 0);
+}
+
+static void sd_show_pic(void) {
+  const bool have = g_sd_px && !strcmp(g_sd_px_name, g_sd_name) && g_sd_nf > 0;
+  if (g_sd_frame >= g_sd_nf) g_sd_frame = 0;
+  if (have) {
+    memset(&g_sd_dsc, 0, sizeof g_sd_dsc);
+    g_sd_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
+    g_sd_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
+    g_sd_dsc.header.w = PV_W;
+    g_sd_dsc.header.h = PV_H;
+    g_sd_dsc.header.stride = PV_W * 2;
+    g_sd_dsc.data = (const uint8_t *)(g_sd_px + g_sd_frame * PV_W * PV_H);
+    g_sd_dsc.data_size = PV_W * PV_H * 2;
+    lv_image_set_src(g_sd_img, &g_sd_dsc);
+  } else lv_image_set_src(g_sd_img, NULL);
+  show(g_sd_img, have);
+  show(g_sd_nopic, !have);
+  for (int i = 0; i < PV_N; i++) {   // the picture buttons: only with two pictures or more; the one shown filled
+    show(g_sd_pic[i], have && g_sd_nf > 1 && i < g_sd_nf);
+    lv_obj_set_style_bg_color(g_sd_pic[i], INK, 0);
+    lv_obj_set_style_bg_opa(g_sd_pic[i], i == g_sd_frame ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(g_sd_pic[i], 0), i == g_sd_frame ? PAPER : INK, 0);
+  }
+}
+// the pictures of the interface shown: asked for only while its page is open (asking starts the download), copied
+// (the core's are valid until the next tick)
+static void sd_take_pictures(void) {
+  if (g_sd_px && !strcmp(g_sd_px_name, g_sd_name)) return;
+  const bd_picture *p = bd_ui_preview(g_sd_name);
+  if (!p || p->w != PV_W || p->h != PV_H || p->frames < 1) return;
+  if (!g_sd_px) g_sd_px = (uint16_t *)bd_alloc(PV_N * PV_W * PV_H * 2, BD_MEM_PSRAM);
+  if (!g_sd_px) return;
+  g_sd_nf = p->frames < PV_N ? p->frames : PV_N;
+  memcpy(g_sd_px, p->px, (size_t)g_sd_nf * PV_W * PV_H * 2);
+  snprintf(g_sd_px_name, sizeof g_sd_px_name, "%s", g_sd_name);
+  sd_show_pic();
+}
+static void on_sd_pic(lv_event_t *e) { g_sd_frame = (int)(intptr_t)lv_event_get_user_data(e); sd_show_pic(); }
+
+static void sd_fill(void) {   // the interface page from the catalogue (it may have changed meanwhile)
+  const bd_catalog *c = bd_ui_catalog();
+  if (g_sd_sel < 0 || g_sd_sel >= c->n || strcmp(c->ui[g_sd_sel].name, g_sd_name)) {
+    show(g_swd, false);   // gone from the list (another release): back to the list
+    g_sd_sel = -1;
+    return;
+  }
+  const bd_ui_entry *u = &c->ui[g_sd_sel];
+  char b[48];
+  set_text(g_sd_title, u->title);
+  set_text(g_sd_about, u->about[0] ? u->about : "");
+  set_text(g_sdh.right, u->current ? "RUNNING NOW" : "");
+  mb(b, sizeof b, u->size);
+  row_set(&g_sdr_size, b);
+  snprintf(b, sizeof b, "Brewdeck %s", c->version);
+  row_set(&g_sdr_from, b);
+  if (!g_sdinst_at) arm(g_sd_inst, u->current ? "Reinstall" : "Install", false);
+  if (u->has_preview) sd_take_pictures();
+  else set_text(g_sd_nopic, "No pictures of it in this release.");
+}
+static void on_sd_install(lv_event_t *e) {
+  (void)e;
+  if (!g_sdinst_at) { g_sdinst_at = stamp(g_now); arm(g_sd_inst, "Tap again to install", true); return; }
+  g_sdinst_at = 0;
+  const bd_result r = bd_ui_install(g_sd_name);
+  bd_log("ledger: install interface %s: %d", g_sd_name, (int)r);
+  if (r != BD_OK) set_text(g_sdh.right, result_text(r));
+  sd_fill();
+}
+static void sd_back(lv_event_t *e) { (void)e; g_sd_sel = -1; g_sdinst_at = 0; show(g_swd, false); }
+static void on_sw_row(lv_event_t *e) {
+  const int k = (int)(intptr_t)lv_event_get_user_data(e);
+  const bd_catalog *c = bd_ui_catalog();
+  if (k < 0 || k >= c->n) return;
+  g_sd_sel = k;
+  g_sd_frame = 0;
+  g_sdinst_at = 0;
+  snprintf(g_sd_name, sizeof g_sd_name, "%s", c->ui[k].name);
+  set_text(g_sd_nopic, "Loading its pictures...");
+  sd_show_pic();
+  sd_fill();
+  show(g_swd, true);
+  lv_obj_move_to_index(g_swd, -1);
+}
+
+static void sw_fill(void) {
+  const bd_release *r = bd_release_info();
+  const bd_catalog *c = bd_ui_catalog();
+  const bd_core_info *ci = bd_core();
+  char b[96];
+  snprintf(b, sizeof b, "Ledger %s%score %s", BD_UI.version, DOT, ci->version[0] ? ci->version : ci->build);
+  row_set(&g_swr_run, b);
+  char sz[16];
+  mb(sz, sizeof sz, r->size);
+  switch (r->state) {
+    case BD_RELEASE_AVAILABLE: snprintf(b, sizeof b, "%s%s%s", r->version, DOT, r->installing ? "installing" : sz); break;
+    case BD_RELEASE_CURRENT: snprintf(b, sizeof b, "%s%sthis one is up to date", r->version, DOT); break;
+    case BD_RELEASE_CHECKING: snprintf(b, sizeof b, "looking..."); break;
+    case BD_RELEASE_FAILED: snprintf(b, sizeof b, "could not check%s%s", r->error[0] ? DOT : "", r->error); break;
+    default: snprintf(b, sizeof b, "not checked yet"); break;
+  }
+  row_set(&g_swr_rel, b);
+  lv_obj_set_style_text_color(g_swr_rel.val, r->state == BD_RELEASE_AVAILABLE ? ACCENT : MUTED, 0);
+  set_text(g_swh.right, r->state == BD_RELEASE_CHECKING ? "CHECKING" : "");
+  show(g_swinst, release_available());
+  if (release_available() && !g_swinst_at) { snprintf(b, sizeof b, "Install %s", r->version); arm(g_swinst, b, false); }
+  // the interfaces
+  lv_obj_clean(g_swlist);
+  for (int k = 0; k < c->n; k++) {
+    const bd_ui_entry *u = &c->ui[k];
+    Row *w = &g_swrows[k];
+    wide_row(w, g_swlist, "", 752);
+    lv_obj_set_height(w->row, 52);
+    lv_obj_set_pos(w->lead, 0, 33);
+    lv_label_set_text(w->name, u->title);
+    lv_obj_set_style_text_color(w->name, u->current ? ACCENT : INK, 0);
+    lv_obj_set_style_text_font(w->name, u->current ? &lg_600_17 : &lg_400_17, 0);
+    one_line(w->name, 520);
+    mb(sz, sizeof sz, u->size);
+    snprintf(b, sizeof b, "%s%s", u->current ? "running now \xC2\xB7 " : "", sz);
+    lv_label_set_text(w->val, b);
+    row_fit(w);
+    lv_obj_add_flag(w->row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(w->row, PRESSED, LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(w->row, LV_OPA_COVER, LV_STATE_PRESSED);
+    lv_obj_add_event_cb(w->row, on_sw_row, LV_EVENT_CLICKED, (void *)(intptr_t)k);
+    char tg[24];
+    snprintf(tg, sizeof tg, "row.interface.%d", k);
+    tag_copy(w->row, tg);
+  }
+  const char *empty = c->n ? NULL
+                    : r->state == BD_RELEASE_FAILED ? "Could not reach the release list. The screen tries again later."
+                    : r->state == BD_RELEASE_CURRENT ? "The newest release has no list of interfaces."
+                    : "Looking for the newest release...";
+  show(g_swempty, empty != NULL);
+  if (empty) set_text(g_swempty, empty);
+  show(g_swcheck, empty && r->state != BD_RELEASE_CHECKING);
+  g_sw_seen = bd_seq_release();
+}
+static void on_sw_check(lv_event_t *e) { (void)e; bd_release_check(); sw_fill(); }
+static void on_sw_install(lv_event_t *e) {
+  (void)e;
+  if (!g_swinst_at) { g_swinst_at = stamp(g_now); arm(g_swinst, "Tap again to install", true); return; }
+  g_swinst_at = 0;
+  const bd_result r = bd_release_install();
+  bd_log("ledger: install release: %d", (int)r);
+  if (r != BD_OK) set_text(g_swh.right, result_text(r));
+  sw_fill();
+}
+static void open_software(lv_event_t *e) {
+  (void)e;
+  g_swinst_at = 0;
+  sw_fill();
+  show(g_sw, true);
+  lv_obj_move_to_index(g_sw, -1);
+}
+static void sw_close(lv_event_t *e) { (void)e; show(g_swd, false); show(g_sw, false); g_sd_sel = -1; }
+
+static void build_software(lv_obj_t *scr) {
+  g_sw = layer(scr);
+  tag(g_sw, "screen.interface");
+  g_swh = header(g_sw);
+  set_text(g_swh.left, "SOFTWARE");
+  lv_obj_t *col = column(g_sw, 24, 66, 752);
+  wide_row(&g_swr_run, col, "Running", 752);
+  wide_row(&g_swr_rel, col, "Newest Brewdeck release", 752);
+  one_line(g_swr_rel.val, 480);
+  tag(g_swr_rel.val, "info.release");
+  lv_obj_set_pos(text(g_sw, &lg_mono_13, MUTED, "INTERFACES \xC2\xB7 A TAP SHOWS ONE"), 24, 164);
+  g_swlist = lv_obj_create(g_sw);
+  lv_obj_remove_style_all(g_swlist);
+  lv_obj_set_pos(g_swlist, 24, 188);
+  lv_obj_set_size(g_swlist, 752, 208);   // four rows; more scroll
+  lv_obj_set_flex_flow(g_swlist, LV_FLEX_FLOW_COLUMN);
+  tag(g_swlist, "list.interface");
+  g_swempty = text(g_sw, &lg_400_17, MUTED, "");
+  lv_obj_set_pos(g_swempty, 24, 200);
+  lv_obj_t *bar = button_bar(g_sw);
+  g_swcheck = button(bar, "Check now", on_sw_check, NULL);
+  tag(g_swcheck, "action.interface_check");
+  g_swinst = button(bar, "Install", on_sw_install, NULL);
+  tag(g_swinst, "action.release_install");
+  tag(button(bar, "Close", sw_close, NULL), "action.close");
+  show(g_sw, false);
+
+  g_swd = layer(scr);
+  tag(g_swd, "screen.interface_detail");
+  g_sdh = header(g_swd);
+  set_text(g_sdh.left, "INTERFACE");
+  lv_obj_t *fr = lv_obj_create(g_swd);   // the picture in a 2 px ink frame
+  lv_obj_remove_style_all(fr);
+  lv_obj_set_pos(fr, 24, 70);
+  lv_obj_set_size(fr, PV_W + 4, PV_H + 4);
+  lv_obj_set_style_border_width(fr, 2, 0);
+  lv_obj_set_style_border_color(fr, INK, 0);
+  lv_obj_remove_flag(fr, LV_OBJ_FLAG_CLICKABLE);
+  g_sd_img = lv_image_create(fr);
+  lv_obj_set_pos(g_sd_img, 2, 2);
+  g_sd_nopic = text(fr, &lg_400_17, MUTED, "");
+  lv_obj_set_width(g_sd_nopic, PV_W - 40);
+  lv_label_set_long_mode(g_sd_nopic, LV_LABEL_LONG_MODE_WRAP);
+  lv_obj_center(g_sd_nopic);
+  static const char *const PIC[PV_N] = {"Ready", "Brewing", "Steam"};
+  static const char *const PIC_TAG[PV_N] = {"action.interface_pic_ready", "action.interface_pic_brewing", "action.interface_pic_steam"};
+  for (int i = 0; i < PV_N; i++) {
+    g_sd_pic[i] = button(g_swd, PIC[i], on_sd_pic, (void *)(intptr_t)i);
+    lv_obj_set_width(g_sd_pic[i], 100);
+    lv_obj_set_pos(g_sd_pic[i], 24 + i * 112, 284);
+    tag(g_sd_pic[i], PIC_TAG[i]);
+  }
+  g_sd_title = text(g_swd, &lg_400_36, INK, "");
+  lv_obj_set_pos(g_sd_title, 372, 64);
+  one_line(g_sd_title, 404);
+  g_sd_about = text(g_swd, &lg_400_17, INK, "");
+  lv_obj_set_pos(g_sd_about, 374, 122);
+  lv_obj_set_width(g_sd_about, 402);
+  lv_label_set_long_mode(g_sd_about, LV_LABEL_LONG_MODE_WRAP);
+  lv_obj_set_style_text_line_space(g_sd_about, 6, 0);
+  lv_obj_t *dc = column(g_swd, 374, 224, 402);
+  wide_row(&g_sdr_size, dc, "Size", 402);
+  wide_row(&g_sdr_from, dc, "From", 402);
+  lv_obj_t *dbar = button_bar(g_swd);
+  g_sd_inst = button(dbar, "Install", on_sd_install, NULL);
+  tag(g_sd_inst, "action.interface_install");
+  tag(button(dbar, "Back", sd_back, NULL), "action.back");
+  show(g_swd, false);
+}
+static void software_step(void) {
+  if (g_swinst_at && g_now - g_swinst_at > 3000) { g_swinst_at = 0; g_sw_seen = 0; }   // the "Tap again" lapses
+  if (g_sdinst_at && g_now - g_sdinst_at > 3000) { g_sdinst_at = 0; if (g_sd_sel >= 0) sd_fill(); }
+  const bool list = !lv_obj_has_flag(g_sw, LV_OBJ_FLAG_HIDDEN), page = g_sd_sel >= 0 && !lv_obj_has_flag(g_swd, LV_OBJ_FLAG_HIDDEN);
+  if (list && bd_seq_release() != g_sw_seen) {
+    const int sel = g_sd_sel;
+    sw_fill();
+    if (page && sel >= 0) sd_fill();
+  } else if (page) sd_fill();   // the pictures arrive on their own time
+}
+#else
+static bool release_available(void) { return false; }
+static void open_software(lv_event_t *e) { (void)e; }
+static void build_software(lv_obj_t *scr) { (void)scr; }
+static void software_step(void) {}
+#endif
 
 // ---- Pressure release ----------------------------------------------------------------------------------------------
 // The machine counts down ("Dropping beats in: 3 / 2 / 1 / 0") before it releases pressure through the group: water
@@ -1624,7 +1904,8 @@ static void standby_step(const bd_machine *m) {
 }
 
 // ---- Firmware update -----------------------------------------------------------------------------------------------
-// A new firmware arriving over Wi-Fi (debug builds of the core, build.sh --ota: BD_EV_UPDATE): a page over everything,
+// A new firmware arriving over Wi-Fi (BD_EV_UPDATE: a release or an interface installed from Software, or a push from
+// the computer on debug builds, build.sh --ota): a page over everything,
 // the idle clock and the release frame included, lit. Progress as an ink bar under the text, the details as ledger
 // rows. Installed: the core restarts ~2 s later. Stopped: nothing changed, back to the page below after 5 s.
 #ifdef BD_HAS_UPDATE_EVENT
@@ -1749,6 +2030,7 @@ void bd_ui_init(void) {
   build_profiles(scr);
   build_edit(scr);
   build_settings(scr);   // under the Wi-Fi page and the keyboard it opens
+  build_software(scr);   // over Settings
   build_wifi(scr);
   build_kbd(scr);
   build_standby(scr);
@@ -1799,6 +2081,7 @@ void bd_ui_tick(uint32_t now) {
   standby_step(m);
   release_step();
   notice_step();
+  software_step();
   update_step();
   bd_lvgl9_tick(now);
 }
