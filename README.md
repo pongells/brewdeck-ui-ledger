@@ -31,10 +31,10 @@ Also: **Ready** (boiler temperature; profile, brew temperature, stop weight, pre
 profile's plan; Flush: tap for flush mode, hold for the timed flush). Pressure left in the system, no scale and low
 water show as red values; after warming up, Ready shows once the boiler has held it for 30 s; brew temperature, stop
 weight and Flush are greyed out until the machine takes commands. **Machine notices** cover the header for a few
-seconds (a tap takes them away). **Software** (Settings, ESP32-P4): the newest Brewdeck release
-and the interfaces it offers, each with its pictures, installed with two taps. A **splash** at start, and **Wi-Fi** (the networks around, join with the on-screen
-keyboard, Forget; the machine address with the same keyboard). Screenshots from
-Brewdeck's emulator (a fake machine with recorded data).
+seconds (a tap takes them away). **Software** (Settings, ESP32-P4): the newest Brewdeck release and the interfaces it
+offers, each with its pictures, installed with two taps. A **splash** at start, and **Wi-Fi** (the networks around,
+join with the on-screen keyboard, Forget; the machine address with the same keyboard). Screenshots from Brewdeck's
+emulator (a fake machine with recorded data).
 
 ## Build
 
