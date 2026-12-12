@@ -59,8 +59,8 @@ static lv_obj_t *tag_marker(lv_obj_t *p, const char *t) {
   lv_obj_t *m = lv_obj_create(p);
   lv_obj_remove_style_all(m);
   lv_obj_set_size(m, 1, 1);
-  lv_obj_add_flag(m, LV_OBJ_FLAG_IGNORE_LAYOUT);
-  lv_obj_remove_flag(m, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_ignore_layout(m, true);
+  lv_obj_set_clickable(m, false);
   tag(m, t);
   return m;
 }
@@ -70,7 +70,7 @@ static lv_obj_t *layer(lv_obj_t *parent) {   // a full-screen page
   lv_obj_set_size(o, 800, 480);
   lv_obj_set_style_bg_color(o, PAPER, 0);
   lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
-  lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_scrollable(o, false);
   return o;
 }
 static lv_obj_t *text(lv_obj_t *p, const lv_font_t *f, lv_color_t c, const char *t) {
@@ -96,7 +96,7 @@ static lv_obj_t *row_box(lv_obj_t *p) {   // a flex row with no style (number + 
   lv_obj_set_size(o, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
   lv_obj_set_flex_flow(o, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(o, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-  lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(o, false);
   return o;
 }
 // an outlined button: 2 px ink border, square corners, 48 px tall
@@ -109,14 +109,14 @@ static lv_obj_t *button(lv_obj_t *p, const char *t, lv_event_cb_t cb, void *ud) 
   lv_obj_set_style_border_color(b, INK, 0);
   lv_obj_set_style_bg_color(b, PRESSED, LV_STATE_PRESSED);
   lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_STATE_PRESSED);
-  lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_clickable(b, true);
+  lv_obj_set_scrollable(b, false);
   lv_obj_t *l = text(b, &lg_600_17, INK, t);
   lv_obj_center(l);
   if (cb) lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, ud);
   return b;
 }
-static void show(lv_obj_t *o, bool on) { if (on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); }
+static void show(lv_obj_t *o, bool on) { lv_obj_set_hidden(o, !on); }
 static void set_text(lv_obj_t *l, const char *t) {   // only when it changed (a label redraw is not free)
   if (strcmp(lv_label_get_text(l), t)) lv_label_set_text(l, t);
 }
@@ -160,7 +160,7 @@ static void row_init(Row *r, lv_obj_t *p, const char *name, bool strong, lv_even
   lv_obj_remove_style_all(r->row);
   const int h = cb ? 48 : 40;                         // a row that opens something: a 48 px touch target
   lv_obj_set_size(r->row, 320, h);
-  lv_obj_remove_flag(r->row, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_scrollable(r->row, false);
   r->name = text(r->row, &lg_400_17, strong ? INK : MUTED, name);
   lv_obj_align(r->name, LV_ALIGN_LEFT_MID, 0, 0);
   r->val = text(r->row, strong ? &lg_600_17 : &lg_400_17, strong ? INK : MUTED, "");
@@ -172,7 +172,7 @@ static void row_init(Row *r, lv_obj_t *p, const char *name, bool strong, lv_even
   lv_obj_set_style_line_dash_gap(r->lead, 3, 0);
   lv_obj_set_pos(r->lead, 0, h / 2 + 7);             // the dotted leader on the text baseline
   if (cb) {
-    lv_obj_add_flag(r->row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_clickable(r->row, true);
     lv_obj_set_style_bg_color(r->row, PRESSED, LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(r->row, LV_OPA_COVER, LV_STATE_PRESSED);
     lv_obj_add_event_cb(r->row, cb, LV_EVENT_CLICKED, NULL);
@@ -293,7 +293,7 @@ static uint32_t g_note_until;
 
 static void note(const char *t) {   // a short message in the Ready header for 3 s (a refused command)
   set_text(g_note, t);
-  lv_obj_remove_flag(g_note, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_note, false);
   g_note_until = g_now + 3000;
 }
 
@@ -369,8 +369,8 @@ static void build_ready(lv_obj_t *scr) {
   lv_obj_align(sb, LV_ALIGN_TOP_RIGHT, -12, 1);
   lv_obj_set_style_bg_color(sb, PRESSED, LV_STATE_PRESSED);
   lv_obj_set_style_bg_opa(sb, LV_OPA_COVER, LV_STATE_PRESSED);
-  lv_obj_add_flag(sb, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_remove_flag(sb, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_clickable(sb, true);
+  lv_obj_set_scrollable(sb, false);
   lv_obj_add_event_cb(sb, open_settings, LV_EVENT_CLICKED, NULL);
   tag(sb, "action.menu");
   lv_obj_t *sl = text(sb, &lg_mono_14, INK, "SETTINGS");
@@ -380,7 +380,7 @@ static void build_ready(lv_obj_t *scr) {
   lv_obj_align(g_rh.right, LV_ALIGN_TOP_RIGHT, -(12 + lv_obj_get_width(sb) + 4), 24);   // kept right-aligned as it changes
   g_note = text(g_ready, &lg_mono_14, ACCENT, "");
   lv_obj_set_pos(g_note, 260, 24);
-  lv_obj_add_flag(g_note, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_note, true);
   lv_obj_t *t = row_box(g_ready);
   lv_obj_set_pos(t, 18, 58);
   g_temp = text(t, &lg_c300_220, INK, "--");
@@ -395,7 +395,7 @@ static void build_ready(lv_obj_t *scr) {
   lv_obj_set_pos(col, 456, 74);
   lv_obj_set_size(col, 320, LV_SIZE_CONTENT);
   lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-  lv_obj_remove_flag(col, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_scrollable(col, false);
   row_init(&g_r_prof, col, "Profile", true, open_profiles);
   one_line(g_r_prof.val, 230);
   row_init(&g_r_temp, col, "Brew temp", true, open_edit_temp);
@@ -419,7 +419,7 @@ static void build_ready(lv_obj_t *scr) {
   lv_obj_remove_style_all(g_plan);
   lv_obj_set_pos(g_plan, 24, 336);
   lv_obj_set_size(g_plan, PLAN_W, 120);
-  lv_obj_remove_flag(g_plan, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(g_plan, false);
   lv_obj_add_event_cb(g_plan, plan_draw, LV_EVENT_DRAW_MAIN, NULL);
   g_pv = (bd_preview *)bd_alloc(sizeof(bd_preview), BD_MEM_PSRAM);
 
@@ -444,7 +444,7 @@ static void update_ready(const bd_machine *m) {
   const bool on = m->link == BD_LINK_ONLINE;
   if (on) snprintf(b, sizeof b, "%.1f", m->temperature); else snprintf(b, sizeof b, "--");
   set_text(g_temp, b);
-  if (on) lv_obj_remove_flag(g_temp_unit, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(g_temp_unit, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_temp_unit, !on);
   const char *name = m->running.name[0] ? m->running.name : m->profile_name;
   row_set(&g_r_prof, name[0] ? name : DASH);
   const float bt = cur_temp(m), sw = cur_stop(m);
@@ -468,11 +468,11 @@ static void update_ready(const bd_machine *m) {
     could = can;
     Row *rs[] = {&g_r_temp, &g_r_stop};
     for (Row *r : rs) {
-      if (can) lv_obj_add_flag(r->row, LV_OBJ_FLAG_CLICKABLE); else lv_obj_remove_flag(r->row, LV_OBJ_FLAG_CLICKABLE);
+      lv_obj_set_clickable(r->row, can);
       lv_obj_set_style_text_color(r->name, can ? INK : MUTED, 0);
       lv_obj_set_style_text_color(r->val, can ? INK : MUTED, 0);
     }
-    if (can) lv_obj_remove_state(g_flush_btn, LV_STATE_DISABLED); else lv_obj_add_state(g_flush_btn, LV_STATE_DISABLED);
+    lv_obj_set_state(g_flush_btn, LV_STATE_DISABLED, !can);
   }
   const bool mode_on = !strcmp(m->mode, "FLUSH"), flushing = !strcmp(m->mode, "FLUSH_AUTO");   // the mode only
   set_text(g_flush_lbl, mode_on ? "Flush on" : (flushing ? "Flushing" : "Flush"));
@@ -553,14 +553,14 @@ static void chart_draw(lv_event_t *e) {
 static void brew_close(lv_event_t *e) {
   (void)e;
   if (!g_brew_done_at) return;   // a tap during the shot does nothing
-  lv_obj_add_flag(g_brew, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_brew, true);
   g_brewing_shown = false;
 }
 
 static void build_brew(lv_obj_t *scr) {
   g_brew = layer(scr);
   tag(g_brew, "screen.brewing");
-  lv_obj_add_flag(g_brew, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(g_brew, true);
   lv_obj_add_event_cb(g_brew, brew_close, LV_EVENT_CLICKED, NULL);
   g_bh = header(g_brew);
   tag(g_bh.left, "value.state");
@@ -582,7 +582,7 @@ static void build_brew(lv_obj_t *scr) {
   lv_obj_remove_style_all(g_chart);
   lv_obj_set_pos(g_chart, 24, 250);
   lv_obj_set_size(g_chart, CH_W, CH_H);
-  lv_obj_remove_flag(g_chart, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(g_chart, false);
   lv_obj_add_event_cb(g_chart, chart_draw, LV_EVENT_DRAW_MAIN, NULL);
   g_lg_p = text(g_brew, &lg_mono_13, INK, "");
   tag(g_lg_p, "value.pressure");
@@ -592,7 +592,7 @@ static void build_brew(lv_obj_t *scr) {
   lv_obj_set_pos(text(g_brew, &lg_mono_13, ACCENT, "\xE2\x80\x94 WEIGHT"), 470, 450);
   g_lg_t = text(g_brew, &lg_mono_13, INK, "");
   lv_obj_align(g_lg_t, LV_ALIGN_TOP_RIGHT, -24, 450);
-  lv_obj_add_flag(g_brew, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_brew, true);
 }
 
 static void brew_open(void) {
@@ -609,7 +609,7 @@ static void brew_open(void) {
   set_text(g_wunit, b);
   set_text(g_time, "0.0");
   set_text(g_weight, "0.0");
-  lv_obj_remove_flag(g_brew, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_brew, false);
   lv_obj_move_to_index(g_brew, -1);
   if (g_splash) lv_obj_move_to_index(g_splash, -1);
   lv_obj_invalidate(g_chart);
@@ -734,7 +734,7 @@ static void build_steam(lv_obj_t *scr) {
   lv_obj_set_pos(col, 456, 74);
   lv_obj_set_size(col, 320, LV_SIZE_CONTENT);
   lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-  lv_obj_remove_flag(col, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_scrollable(col, false);
   row_init(&g_r_set, col, "Set point", true, NULL);
   row_init(&g_r_time, col, "Time", true, NULL);
   row_init(&g_r_spress, col, "Pressure", false, NULL);
@@ -747,9 +747,9 @@ static void build_steam(lv_obj_t *scr) {
   lv_obj_remove_style_all(g_st_chart);
   lv_obj_set_pos(g_st_chart, 24, 306);
   lv_obj_set_size(g_st_chart, ST_W, ST_H);
-  lv_obj_remove_flag(g_st_chart, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(g_st_chart, false);
   lv_obj_add_event_cb(g_st_chart, steam_draw, LV_EVENT_DRAW_MAIN, NULL);
-  lv_obj_add_flag(g_steam, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_steam, true);
 }
 
 static void steam_rows(const bd_machine *m) {
@@ -778,10 +778,10 @@ static void steam_open(const bd_machine *m) {
   g_st_next = g_now;
   steam_rows(m);
   if (g_brewing_shown && g_brew_done_at) {   // the last shot's result gives way
-    lv_obj_add_flag(g_brew, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(g_brew, true);
     g_brewing_shown = false;
   }
-  lv_obj_remove_flag(g_steam, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_steam, false);
   lv_obj_move_to_index(g_steam, -1);          // over whatever page is open (settings, profiles, the editor)
   if (g_splash) lv_obj_move_to_index(g_splash, -1);
   lv_obj_invalidate(g_st_chart);
@@ -811,7 +811,7 @@ static void steam_step(const bd_machine *m) {
 }
 
 static void steam_close(void) {
-  lv_obj_add_flag(g_steam, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_steam, true);
   g_steam_shown = false;
 }
 
@@ -820,11 +820,11 @@ static Header g_ph;
 static lv_obj_t *g_plist;
 static Row g_prows[BD_MAX_PROFILES];
 
-static void close_layer(lv_event_t *e) { lv_obj_add_flag((lv_obj_t *)lv_event_get_user_data(e), LV_OBJ_FLAG_HIDDEN); }
+static void close_layer(lv_event_t *e) { lv_obj_set_hidden((lv_obj_t *)lv_event_get_user_data(e), true); }
 static void on_pick(lv_event_t *e) {
   const int id = (int)(intptr_t)lv_event_get_user_data(e);
   const bd_result r = bd_select_profile(id, true);
-  if (r == BD_OK) lv_obj_add_flag(g_prof, LV_OBJ_FLAG_HIDDEN);
+  if (r == BD_OK) lv_obj_set_hidden(g_prof, true);
   else set_text(g_ph.right, result_text(r));
 }
 static void fill_profiles(void) {
@@ -848,7 +848,7 @@ static void fill_profiles(void) {
       else snprintf(b, sizeof b, "%.0f %sC", p->brew_temp, DEG);
     } else b[0] = 0;
     lv_label_set_text(r->val, b);
-    lv_obj_add_flag(r->row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_clickable(r->row, true);
     lv_obj_set_style_bg_color(r->row, PRESSED, LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(r->row, LV_OPA_COVER, LV_STATE_PRESSED);
     lv_obj_add_event_cb(r->row, on_pick, LV_EVENT_CLICKED, (void *)(intptr_t)p->id);
@@ -868,7 +868,7 @@ static void open_profiles(lv_event_t *e) {
   (void)e;
   set_text(g_ph.right, "");
   fill_profiles();
-  lv_obj_remove_flag(g_prof, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_prof, false);
   lv_obj_move_to_index(g_prof, -1);
 }
 static void build_profiles(lv_obj_t *scr) {
@@ -884,7 +884,7 @@ static void build_profiles(lv_obj_t *scr) {
   lv_obj_set_pos(g_plist, 24, 64);
   lv_obj_set_size(g_plist, 752, 330);
   lv_obj_set_flex_flow(g_plist, LV_FLEX_FLOW_COLUMN);
-  lv_obj_add_flag(g_prof, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_prof, true);
 }
 
 // ---- Editor (brew temperature / stop weight) -----------------------------------------------------------------------
@@ -910,7 +910,7 @@ static void edit_open(bool temp) {
   set_text(g_eh.right, "");
   set_text(g_ehint, temp ? "1 \xE2\x80\x93 105 \xC2\xB0" "C" : "0 \xE2\x80\x93 200 g" " \xC2\xB7 " "0 = NO STOP WEIGHT");
   edit_show();
-  lv_obj_remove_flag(g_edit, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_edit, false);
   lv_obj_move_to_index(g_edit, -1);
 }
 static void open_edit_temp(lv_event_t *e) { (void)e; edit_open(true); }
@@ -929,7 +929,7 @@ static void on_set(lv_event_t *e) {
   if (!m->commands_ready) { set_text(g_eh.right, result_text(BD_ERR_OFFLINE)); return; }   // never sent meanwhile
   const bd_result r = g_e_temp ? bd_set_brew_temp(m->profile_id, (int)g_e_val, true)
                                : bd_set_stop_weight(m->profile_id, g_e_val, true);
-  if (r == BD_OK) lv_obj_add_flag(g_edit, LV_OBJ_FLAG_HIDDEN);
+  if (r == BD_OK) lv_obj_set_hidden(g_edit, true);
   else set_text(g_eh.right, result_text(r));
 }
 static lv_obj_t *step_button(lv_obj_t *p, const char *t, int dir) {
@@ -960,7 +960,7 @@ static void build_edit(lv_obj_t *scr) {
   lv_obj_t *c = button(g_edit, "Cancel", close_layer, g_edit);
   tag(c, "action.close");
   lv_obj_align_to(c, s, LV_ALIGN_OUT_LEFT_MID, -16, 0);
-  lv_obj_add_flag(g_edit, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_edit, true);
 }
 
 // ---- Splash --------------------------------------------------------------------------------------------------------
@@ -972,7 +972,7 @@ static void splash_close(lv_event_t *e) {
 }
 static void build_splash(lv_obj_t *scr) {
   g_splash = layer(scr);
-  lv_obj_add_flag(g_splash, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(g_splash, true);
   lv_obj_add_event_cb(g_splash, splash_close, LV_EVENT_CLICKED, NULL);
   rule(g_splash, 24, 52, 752, 2, INK);
   lv_obj_set_pos(text(g_splash, &lg_mono_14, ACCENT, "LEDGER"), 24, 24);
@@ -1003,7 +1003,7 @@ static lv_obj_t *column(lv_obj_t *p, int x, int y, int w) {
   lv_obj_set_pos(c, x, y);
   lv_obj_set_size(c, w, LV_SIZE_CONTENT);
   lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
-  lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_scrollable(c, false);
   return c;
 }
 static lv_obj_t *button_bar(lv_obj_t *p) {   // a row of buttons, right-aligned at the bottom
@@ -1014,7 +1014,7 @@ static lv_obj_t *button_bar(lv_obj_t *p) {   // a row of buttons, right-aligned 
   lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(b, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_set_style_pad_column(b, 16, 0);
-  lv_obj_remove_flag(b, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_scrollable(b, false);
   return b;
 }
 static void wide_row(Row *r, lv_obj_t *col, const char *name, int w) {
@@ -1048,7 +1048,7 @@ static void build_offline(lv_obj_t *scr) {
   tag(g_ob_retry, "action.retry");
   tag(g_ob_addr, "action.machine_address");
   tag(g_ob_wifi, "action.wifi_settings");
-  lv_obj_add_flag(g_off_pg, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_off_pg, true);
 }
 
 static void offline_text(const bd_machine *m) {
@@ -1100,12 +1100,12 @@ static void offline_text(const bd_machine *m) {
 static void offline_step(const bd_machine *m) {
   if (m->link == BD_LINK_ONLINE) {
     g_offline_at = 0;
-    if (g_off_shown) { lv_obj_add_flag(g_off_pg, LV_OBJ_FLAG_HIDDEN); g_off_shown = false; }
+    if (g_off_shown) { lv_obj_set_hidden(g_off_pg, true); g_off_shown = false; }
     return;
   }
   if (!g_offline_at) g_offline_at = stamp(g_now);
   if (!g_off_shown && g_now - g_offline_at > 5000 && !g_brewing_shown && !g_steam_shown) {
-    lv_obj_remove_flag(g_off_pg, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(g_off_pg, false);
     g_off_shown = true;
   }
   static uint32_t upd;
@@ -1165,7 +1165,7 @@ static void fill_wifi(void) {
     snprintf(b, sizeof b, "%s%d dBm", g_nets[i].locked ? "" : "open \xC2\xB7 ", g_nets[i].rssi);
     lv_label_set_text(r->val, b);
     row_fit(r);
-    lv_obj_add_flag(r->row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_clickable(r->row, true);
     lv_obj_set_style_bg_color(r->row, PRESSED, LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(r->row, LV_OPA_COVER, LV_STATE_PRESSED);
     lv_obj_add_event_cb(r->row, on_net, LV_EVENT_CLICKED, (void *)(intptr_t)i);
@@ -1180,10 +1180,10 @@ static void open_wifi(lv_event_t *e) {
   set_text(g_wh.right, "SEARCHING");
   bd_wifi_scan();
   fill_wifi();
-  lv_obj_remove_flag(g_wifi, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_wifi, false);
   lv_obj_move_to_index(g_wifi, -1);
 }
-static void close_wifi(lv_event_t *e) { (void)e; lv_obj_add_flag(g_wifi, LV_OBJ_FLAG_HIDDEN); }
+static void close_wifi(lv_event_t *e) { (void)e; lv_obj_set_hidden(g_wifi, true); }
 static void on_forget(lv_event_t *e) {
   (void)e;
   if (!g_forget_at) {   // two taps: the first one asks
@@ -1214,7 +1214,7 @@ static void build_wifi(lv_obj_t *scr) {
   tag(g_wforget, "action.forget");
   tag(button(bar, "Machine address", open_addr, NULL), "action.machine_address");
   tag(button(bar, "Close", close_wifi, NULL), "action.close");
-  lv_obj_add_flag(g_wifi, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_wifi, true);
 }
 
 // ---- Keyboard (Wi-Fi password, machine address) --------------------------------------------------------------------
@@ -1248,7 +1248,7 @@ static void kbd_show(void) {
   const bool ok = g_kmode == KB_PASS ? g_klen >= 8 : g_klen > 0;
   lv_obj_set_style_border_color(g_kok, ok ? INK : LEAD_SOFT, 0);
   lv_obj_set_style_text_color(lv_obj_get_child(g_kok, 0), ok ? INK : LEAD_STRONG, 0);
-  if (ok) lv_obj_add_flag(g_kok, LV_OBJ_FLAG_CLICKABLE); else lv_obj_remove_flag(g_kok, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(g_kok, ok);
 }
 static void kbd_type(char ch) {
   if (g_klen + 1 >= (int)sizeof g_ktext) return;
@@ -1274,7 +1274,7 @@ static void on_layer(lv_event_t *e) { (void)e; g_klay = g_klay >= 2 ? 0 : 2; kbd
 static void kbd_close(void) {
   memset(g_ktext, 0, sizeof g_ktext);   // no password left in memory
   g_klen = 0;
-  lv_obj_add_flag(g_kbd, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_kbd, true);
 }
 static void on_kcancel(lv_event_t *e) { (void)e; kbd_close(); }
 static void on_kok(lv_event_t *e) {
@@ -1285,7 +1285,7 @@ static void on_kok(lv_event_t *e) {
   } else {
     bd_set_machine_address(g_ktext);
     kbd_close();
-    lv_obj_add_flag(g_wifi, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(g_wifi, true);
     g_offline_at = g_offline_at ? stamp(g_now) : 0;   // a new try with the new address
     note("MACHINE ADDRESS SET");
   }
@@ -1316,7 +1316,7 @@ static void kbd_open(int mode, const char *ssid) {
   set_text(g_kh.right, "");
   tag(g_kh.right, NULL);
   kbd_show();
-  lv_obj_remove_flag(g_kbd, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_kbd, false);
   lv_obj_move_to_index(g_kbd, -1);
 }
 static void open_addr(lv_event_t *e) { (void)e; kbd_open(KB_ADDR, NULL); }
@@ -1353,7 +1353,7 @@ static void build_kbd(lv_obj_t *scr) {
   lv_obj_t *bar = button_bar(g_kbd);
   tag(button(bar, "Cancel", on_kcancel, NULL), "action.close");
   g_kok = button(bar, "Join", on_kok, NULL);
-  lv_obj_add_flag(g_kbd, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_kbd, true);
 }
 
 // ---- Settings ------------------------------------------------------------------------------------------------------
@@ -1408,7 +1408,7 @@ static void settings_update(void) {
 static void open_settings(lv_event_t *e) {
   (void)e;
   settings_update();
-  lv_obj_remove_flag(g_set, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_set, false);
   lv_obj_move_to_index(g_set, -1);
 }
 static void build_settings(lv_obj_t *scr) {
@@ -1439,7 +1439,7 @@ static void build_settings(lv_obj_t *scr) {
   lv_obj_set_width(bar, LV_SIZE_CONTENT);
   lv_obj_align(bar, LV_ALIGN_BOTTOM_RIGHT, -24, -24);
   tag(button(bar, "Close", close_layer, g_set), "action.close");
-  lv_obj_add_flag(g_set, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_set, true);
 }
 
 // ---- Software: Brewdeck releases and the interfaces -----------------------------------------------------------------
@@ -1593,7 +1593,7 @@ static void sw_fill(void) {
     snprintf(b, sizeof b, "%s%s", u->current ? "running now \xC2\xB7 " : "", sz);
     lv_label_set_text(w->val, b);
     row_fit(w);
-    lv_obj_add_flag(w->row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_clickable(w->row, true);
     lv_obj_set_style_bg_color(w->row, PRESSED, LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(w->row, LV_OPA_COVER, LV_STATE_PRESSED);
     lv_obj_add_event_cb(w->row, on_sw_row, LV_EVENT_CLICKED, (void *)(intptr_t)k);
@@ -1666,7 +1666,7 @@ static void build_software(lv_obj_t *scr) {
   lv_obj_set_size(fr, PV_W + 4, PV_H + 4);
   lv_obj_set_style_border_width(fr, 2, 0);
   lv_obj_set_style_border_color(fr, INK, 0);
-  lv_obj_remove_flag(fr, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(fr, false);
   g_sd_img = lv_image_create(fr);
   lv_obj_set_pos(g_sd_img, 2, 2);
   g_sd_nopic = text(fr, &lg_400_17, MUTED, "");
@@ -1701,7 +1701,7 @@ static void build_software(lv_obj_t *scr) {
 static void software_step(void) {
   if (g_swinst_at && g_now - g_swinst_at > 3000) { g_swinst_at = 0; g_sw_seen = 0; }   // the "Tap again" lapses
   if (g_sdinst_at && g_now - g_sdinst_at > 3000) { g_sdinst_at = 0; if (g_sd_sel >= 0) sd_fill(); }
-  const bool list = !lv_obj_has_flag(g_sw, LV_OBJ_FLAG_HIDDEN), page = g_sd_sel >= 0 && !lv_obj_has_flag(g_swd, LV_OBJ_FLAG_HIDDEN);
+  const bool list = !lv_obj_is_hidden(g_sw), page = g_sd_sel >= 0 && !lv_obj_is_hidden(g_swd);
   if (list && bd_seq_release() != g_sw_seen) {
     const int sel = g_sd_sel;
     sw_fill();
@@ -1731,15 +1731,15 @@ static void build_release(void) {
   lv_obj_set_size(g_rel_frame, 800, 480);
   lv_obj_set_style_border_color(g_rel_frame, ACCENT, 0);
   lv_obj_set_style_border_width(g_rel_frame, 8, 0);
-  lv_obj_remove_flag(g_rel_frame, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(g_rel_frame, false);
   g_rel_bar = rule(top, 0, 0, 800, 56, ACCENT);
-  lv_obj_remove_flag(g_rel_bar, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(g_rel_bar, false);
   g_rel_text = text(g_rel_bar, &lg_mono_14, PAPER, "");
   lv_obj_set_style_text_font(g_rel_text, &lg_600_24, 0);
   lv_obj_set_style_text_letter_space(g_rel_text, 0, 0);
   lv_obj_align(g_rel_text, LV_ALIGN_LEFT_MID, 24, 0);
-  lv_obj_add_flag(g_rel_frame, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_add_flag(g_rel_bar, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_rel_frame, true);
+  lv_obj_set_hidden(g_rel_bar, true);
 }
 static void release_event(int count) {
   char b[64];
@@ -1751,8 +1751,8 @@ static void release_event(int count) {
     g_rel_until = stamp(g_now + 5000);
   }
   set_text(g_rel_text, b);
-  lv_obj_remove_flag(g_rel_frame, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_remove_flag(g_rel_bar, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_rel_frame, false);
+  lv_obj_set_hidden(g_rel_bar, false);
   lv_anim_t a;   // the beat: the frame thick, then back to 8 px
   lv_anim_init(&a);
   lv_anim_set_var(&a, g_rel_frame);
@@ -1764,8 +1764,8 @@ static void release_event(int count) {
 static void release_step(void) {
   if (g_rel_until && (int32_t)(g_now - g_rel_until) > 0) {
     g_rel_until = 0;
-    lv_obj_add_flag(g_rel_frame, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(g_rel_bar, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(g_rel_frame, true);
+    lv_obj_set_hidden(g_rel_bar, true);
   }
 }
 
@@ -1778,7 +1778,7 @@ static uint32_t g_ntc_until;
 static void notice_close(lv_event_t *e) { (void)e; g_ntc_until = 0; show(g_ntc, false); }
 static void build_notice(void) {
   g_ntc = rule(lv_layer_top(), 0, 0, 662, 52, INK);
-  lv_obj_add_flag(g_ntc, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(g_ntc, true);
   lv_obj_add_event_cb(g_ntc, notice_close, LV_EVENT_CLICKED, NULL);
   g_ntc_text = text(g_ntc, &lg_mono_14, PAPER, "");
   tag(g_ntc_text, "info.notice");
@@ -1815,8 +1815,8 @@ static uint32_t g_away_since, g_idle_moved;
 
 static void standby_wake(void) {
   if (!g_sb) return;
-  lv_obj_add_flag(g_idle, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_add_flag(g_off, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_idle, true);
+  lv_obj_set_hidden(g_off, true);
   g_sb = 0;
   bd_set_backlight(BL_ON);
   lv_display_trigger_activity(NULL);
@@ -1841,25 +1841,25 @@ static void idle_move(void) {   // a new spot within +-24 px of the centre
 static void build_standby(lv_obj_t *scr) {
   g_idle = layer(scr);
   tag(g_idle, "screen.idle");
-  lv_obj_add_flag(g_idle, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(g_idle, true);
   lv_obj_add_event_cb(g_idle, on_standby_tap, LV_EVENT_CLICKED, NULL);
   g_idle_box = lv_obj_create(g_idle);
   lv_obj_remove_style_all(g_idle_box);
   lv_obj_set_size(g_idle_box, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
   lv_obj_set_flex_flow(g_idle_box, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_flex_align(g_idle_box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  lv_obj_remove_flag(g_idle_box, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(g_idle_box, false);
   g_idle_clock = text(g_idle_box, &lg_c300_220, INK, "--:--");
   tag(g_idle_clock, "value.clock");
   lv_obj_set_style_text_letter_space(g_idle_clock, -4, 0);
   g_idle_line = text(g_idle_box, &lg_mono_14, ACCENT, "");
   lv_obj_align(g_idle_box, LV_ALIGN_CENTER, 0, 0);
-  lv_obj_add_flag(g_idle, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_idle, true);
   g_off = layer(scr);
   lv_obj_set_style_bg_color(g_off, lv_color_black(), 0);
-  lv_obj_add_flag(g_off, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(g_off, true);
   lv_obj_add_event_cb(g_off, on_standby_tap, LV_EVENT_CLICKED, NULL);
-  lv_obj_add_flag(g_off, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_off, true);
 #ifdef LV_SIM_HOST   // emulator: LEDGER_DIM_S / LEDGER_OFF_S / LEDGER_AWAY_S shorten the times for testing
   if (getenv("LEDGER_DIM_S")) DIM_MS = atoi(getenv("LEDGER_DIM_S")) * 1000u;
   if (getenv("LEDGER_OFF_S")) OFF_MS = atoi(getenv("LEDGER_OFF_S")) * 1000u;
@@ -1881,8 +1881,8 @@ static void standby_step(const bd_machine *m) {
   if (g_sb < 2 && (still > OFF_MS || (away && g_now - g_away_since > OFF_AWAY_MS && still > OFF_AWAY_MS))) {
     g_sb = 2;
     g_off_away = still <= OFF_MS;
-    lv_obj_add_flag(g_idle, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_remove_flag(g_off, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(g_idle, true);
+    lv_obj_set_hidden(g_off, false);
     lv_obj_move_to_index(g_off, -1);
     lv_refr_now(NULL);   // black on the panel before the backlight goes (no picture held)
     bd_set_backlight(0);
@@ -1893,7 +1893,7 @@ static void standby_step(const bd_machine *m) {
     g_sb = 1;
     idle_update(m);
     idle_move();
-    lv_obj_remove_flag(g_idle, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(g_idle, false);
     lv_obj_move_to_index(g_idle, -1);
     bd_set_backlight(BL_DIM);
     bd_log("ledger: idle clock");
@@ -1918,7 +1918,7 @@ static uint32_t g_up_stopped_at;
 static void build_update(void) {
   g_up = layer(lv_layer_top());
   tag(g_up, "screen.update");
-  lv_obj_add_flag(g_up, LV_OBJ_FLAG_CLICKABLE);   // nothing under it reacts meanwhile
+  lv_obj_set_clickable(g_up, true);   // nothing under it reacts meanwhile
   g_uph = header(g_up);
   g_up_title = text(g_up, &lg_400_36, INK, "");
   tag(g_up_title, "value.update_title");
@@ -1935,7 +1935,7 @@ static void build_update(void) {
   tag(g_ur_got.row, "value.update_progress");
   wide_row(&g_ur_built, col, "New version built", 520);
   wide_row(&g_ur_from, col, "Sent from", 520);
-  lv_obj_add_flag(g_up, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_up, true);
 }
 static void update_left(void) {   // "Stopped at 38 % · back in 0:05", counting down
   char b[64];
@@ -1947,12 +1947,12 @@ static void update_event(const bd_event *e) {
   const int st = e->u.update.state;
   if (st == BD_UPDATE_NONE) {
     g_up_state = st;
-    lv_obj_add_flag(g_up, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(g_up, true);
     return;
   }
   standby_wake();
   lv_display_trigger_activity(NULL);              // no dimming meanwhile
-  lv_obj_remove_flag(g_up, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_hidden(g_up, false);
   lv_obj_move_to_index(g_up, -1);                 // over the release frame too
   g_up_pct = e->u.update.percent < 0 ? 0 : e->u.update.percent > 100 ? 100 : e->u.update.percent;
   char b[96];
@@ -1979,10 +1979,10 @@ static void update_event(const bd_event *e) {
   else row_set(&g_ur_got, b);
 }
 static void update_step(void) {
-  if (g_up_state != BD_UPDATE_STOPPED || lv_obj_has_flag(g_up, LV_OBJ_FLAG_HIDDEN)) return;
+  if (g_up_state != BD_UPDATE_STOPPED || lv_obj_is_hidden(g_up)) return;
   if (g_now - g_up_stopped_at >= 5000) {
     g_up_state = BD_UPDATE_NONE;
-    lv_obj_add_flag(g_up, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(g_up, true);
   } else update_left();
 }
 #else
@@ -1994,7 +1994,7 @@ static void update_step(void) {}
 // Warnings, each a red value: pressure left in the system while idle (reads above 0.8 bar; off after 2 s at 0.8 or
 // less, so it does not flicker), no scale (a scale is set up but not connected), water below 20 % (Ready and Steam).
 static void warn_row(Row *r, lv_obj_t *marker, bool on) {
-  if (lv_obj_has_flag(marker, LV_OBJ_FLAG_HIDDEN) == !on) return;
+  if (lv_obj_is_hidden(marker) == !on) return;
   show(marker, on);
   lv_obj_set_style_text_color(r->val, on ? ACCENT : MUTED, 0);
 }
@@ -2022,7 +2022,7 @@ void bd_ui_init(void) {
   lv_obj_t *scr = lv_screen_active();
   lv_obj_set_style_bg_color(scr, PAPER, 0);
   lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
-  lv_obj_remove_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_scrollable(scr, false);
   build_ready(scr);
   build_offline(scr);   // over Ready, under Steam / Brewing and the pages
   build_steam(scr);   // under Brewing and the pages
@@ -2058,21 +2058,21 @@ void bd_ui_tick(uint32_t now) {
   }
   if (bd_seq_profiles() != seen_p) {
     seen_p = bd_seq_profiles();
-    if (!lv_obj_has_flag(g_prof, LV_OBJ_FLAG_HIDDEN)) fill_profiles();
+    if (!lv_obj_is_hidden(g_prof)) fill_profiles();
   }
-  if (g_note_until && now > g_note_until) { g_note_until = 0; lv_obj_add_flag(g_note, LV_OBJ_FLAG_HIDDEN); }
+  if (g_note_until && now > g_note_until) { g_note_until = 0; lv_obj_set_hidden(g_note, true); }
   if (g_brewing_shown && g_brew_done_at && now - g_brew_done_at > 60000) brew_close(NULL);
   const bool steaming = m->link == BD_LINK_ONLINE && (m->steaming || !strcmp(m->mode, "STEAM"));
   if (steaming && !g_steam_shown) steam_open(m);
   else if (steaming) steam_step(m);
   else if (g_steam_shown) steam_close();
   if (steaming && g_brewing_shown && g_brew_done_at) {   // a shot that ended after steam began: its result
-    lv_obj_add_flag(g_brew, LV_OBJ_FLAG_HIDDEN);           // would cover steam (its end event comes up to 3 s later)
+    lv_obj_set_hidden(g_brew, true);           // would cover steam (its end event comes up to 3 s later)
     g_brewing_shown = false;
   }
   offline_step(m);
   static uint32_t set_upd;
-  if (!lv_obj_has_flag(g_set, LV_OBJ_FLAG_HIDDEN) && now - set_upd > 1000) { set_upd = now; settings_update(); }
+  if (!lv_obj_is_hidden(g_set) && now - set_upd > 1000) { set_upd = now; settings_update(); }
   if (g_forget_at && g_now - g_forget_at > 3000) {   // "Tap again to forget" lasts 3 s
     g_forget_at = 0;
     set_text(lv_obj_get_child(g_wforget, 0), "Forget network");
@@ -2100,17 +2100,17 @@ void bd_ui_event(const bd_event *e) {
       g_nn = 0;
       for (int i = 0; i < e->u.scan.n && i < BD_MAX_NETS; i++) g_nets[g_nn++] = e->u.scan.nets[i];
       g_scanning = e->u.scan.scanning;
-      if (!lv_obj_has_flag(g_wifi, LV_OBJ_FLAG_HIDDEN)) { fill_wifi(); set_text(g_wh.right, g_scanning ? "SEARCHING" : ""); }
+      if (!lv_obj_is_hidden(g_wifi)) { fill_wifi(); set_text(g_wh.right, g_scanning ? "SEARCHING" : ""); }
       break;
     case BD_EV_WIFI_JOIN: {
-      const bool kb = !lv_obj_has_flag(g_kbd, LV_OBJ_FLAG_HIDDEN);
+      const bool kb = !lv_obj_is_hidden(g_kbd);
       Header *h = kb ? &g_kh : &g_wh;
       tag(g_kh.right, NULL);
       tag(g_wh.right, NULL);
       if (e->u.join.state == BD_JOIN_BUSY) set_text(h->right, "JOINING");
       else if (e->u.join.state == BD_JOIN_OK) {
         if (kb) kbd_close();
-        lv_obj_add_flag(g_wifi, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_hidden(g_wifi, true);
         g_offline_at = g_offline_at ? stamp(g_now) : 0;
         note("WI-FI JOINED");
       } else if (e->u.join.state == BD_JOIN_FAILED) {
