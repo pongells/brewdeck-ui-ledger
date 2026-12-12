@@ -46,13 +46,21 @@ jobs:
             env: ui-p4
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2   # v10.3.3 (Node 24)
-      - uses: actions/cache@v6   # the toolchain and the compiled Arduino libraries (first run ~10 min, later ~2 min)
-        with:
-          path: ~/.platformio
-          key: platformio-${{ matrix.env }}-${{ runner.os }}-${{ hashFiles('BREWDECK_REF') }}
-          restore-keys: platformio-${{ matrix.env }}-${{ runner.os }}-
-      - name: Build
+      - name: Fetch Brewdeck (BREWDECK_REF) and read its ESP-IDF version
+        id: bd
         run: |
-          # pioarduino can install a pioarduino package its own version check rejects (6.2.0.post1 vs >=6.2.0)
-          ./fw.sh ${{ matrix.env }} || { uv pip install --python ~/.platformio/penv/bin/python pioarduino==6.2.0 && ./fw.sh ${{ matrix.env }}; }
+          BD="$(tools/brewdeck.sh)"
+          echo "dir=$BD" >> "$GITHUB_OUTPUT"
+          echo "idf=$(sed -n 's/^IDF_VERSION=//p' "$BD/firmware/build.sh")" >> "$GITHUB_OUTPUT"
+      - name: Build tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build ccache libusb-1.0-0 > /dev/null
+      - uses: actions/cache@v6   # ESP-IDF and its tools (first run ~10 min, later ~3 min)
+        with:
+          path: |
+            ~/esp
+            ~/.espressif
+          key: esp-idf-${{ steps.bd.outputs.idf }}-${{ runner.os }}
+      - name: Install ESP-IDF (checks a cached one)
+        run: ${{ steps.bd.outputs.dir }}/tools/install-idf.sh
+      - name: Build
+        run: ./fw.sh ${{ matrix.env }}

@@ -4,8 +4,8 @@
 #   ./fw.sh ui-debug        ... with the debug web server (screenshots, recorder, remote touch; trusted networks only)
 #   ./fw.sh ui-p4 --flash   build and flash. Read Brewdeck's README, "Installing", first: flashing needs a backup of
 #                           the board's original flash, and a Gaggiuino screen has encrypted flash (build.sh checks).
-# Env as for build.sh: PORT, GAGGI_BACKUP (path to the backup), DRY_RUN=1 (show what --flash would do).
-# The firmware lands in <brewdeck>/firmware/.pio/build/<env>/ (firmware.bin and friends).
+# Env as for build.sh: PORT, GAGGI_BACKUP (path to the backup), DRY_RUN=1 (show what --flash would do). Needs Brewdeck's
+# ESP-IDF: <brewdeck>/tools/install-idf.sh once. The firmware lands in <brewdeck>/firmware/build/<env>/.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BD="$("$HERE/tools/brewdeck.sh")"
