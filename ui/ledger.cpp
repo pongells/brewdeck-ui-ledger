@@ -54,13 +54,14 @@ static void tag_copy(lv_obj_t *o, const char *t) {
   (void)o; (void)t;
 #endif
 }
-static void tag_marker(lv_obj_t *p, const char *t) {
+static lv_obj_t *tag_marker(lv_obj_t *p, const char *t) {
   lv_obj_t *m = lv_obj_create(p);
   lv_obj_remove_style_all(m);
   lv_obj_set_size(m, 1, 1);
   lv_obj_add_flag(m, LV_OBJ_FLAG_IGNORE_LAYOUT);
   lv_obj_remove_flag(m, LV_OBJ_FLAG_CLICKABLE);
   tag(m, t);
+  return m;
 }
 static lv_obj_t *layer(lv_obj_t *parent) {   // a full-screen page
   lv_obj_t *o = lv_obj_create(parent);
@@ -114,6 +115,7 @@ static lv_obj_t *button(lv_obj_t *p, const char *t, lv_event_cb_t cb, void *ud) 
   if (cb) lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, ud);
   return b;
 }
+static void show(lv_obj_t *o, bool on) { if (on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); }
 static void set_text(lv_obj_t *l, const char *t) {   // only when it changed (a label redraw is not free)
   if (strcmp(lv_label_get_text(l), t)) lv_label_set_text(l, t);
 }
@@ -192,6 +194,33 @@ static bool g_brewing_shown;
 
 // a time kept as "set" must not be 0; not "now | 1": 1 ms ahead on even ticks, so "now - t" wraps to ~49 days
 static uint32_t stamp(uint32_t t) { return t ? t : 1; }
+
+// Ready hold: while warming up the machine's readiness goes READY / HEATING a few times as the boiler overshoots and
+// dips. After a heating phase (Warming up, or Heating 10 s in a row: at temperature it also reports HEATING for a
+// second now and then) the header keeps saying Heating / Warming up until READY has held 30 s; any other state
+// (cooling, standby, ...) ends the hold. Run every tick while online.
+static bool g_hold;                       // a heating phase was seen and Ready has not been steady yet
+static int g_hold_rd = BD_RD_HEATING;     // what the header said meanwhile
+static uint32_t g_heat_since, g_ready_since;
+static void heat_step(const bd_machine *m) {
+  const int rd = m->readiness;
+  const bool known = rd >= BD_RD_WAITING && rd <= BD_RD_MAINTENANCE;
+  const bool cooling = m->target_temp > 0 && m->temperature > m->target_temp + 3 && rd != BD_RD_WARMING;
+  const bool heating = known ? (rd == BD_RD_WARMING || rd == BD_RD_HEATING) && !cooling
+                             : m->target_temp > 0 && m->temperature < m->target_temp - 3;
+  if (heating) {
+    if (!g_heat_since) g_heat_since = stamp(g_now);
+    if (rd == BD_RD_WARMING || g_now - g_heat_since >= 10000) { g_hold = true; g_hold_rd = rd == BD_RD_WARMING ? rd : BD_RD_HEATING; }
+    g_ready_since = 0;
+    return;
+  }
+  g_heat_since = 0;
+  if (!g_hold) return;
+  if (cooling || rd != BD_RD_READY) g_hold = false;
+  else if (!g_ready_since) g_ready_since = stamp(g_now);
+  else if (g_now - g_ready_since >= 30000) { g_hold = false; bd_log("ledger: ready steady for 30 s"); }
+}
+
 static const char *state_word_now(const bd_machine *m) {
   if (m->link != BD_LINK_ONLINE) {   // why it is offline, once the core knows
     switch (m->why) {
@@ -203,6 +232,7 @@ static const char *state_word_now(const bd_machine *m) {
   if (m->brewing) return "BREWING";
   if (m->steaming) return "STEAM";
   if (m->hot_water) return "HOT WATER";
+  if (!strcmp(m->mode, "DESCALE")) return "DESCALING";
   // flushing comes from the mode only: the machine reports readiness FLUSHING for the whole flush mode (water
   // running or not) and keeps it for a moment after the mode is back to HOME
   if (!strcmp(m->mode, "FLUSH_AUTO")) return "FLUSHING";
@@ -212,6 +242,7 @@ static const char *state_word_now(const bd_machine *m) {
     case BD_RD_FLUSHING: return m->temperature >= m->target_temp - 1 ? "READY" : "HEATING";   // see above
     case BD_RD_READY: case BD_RD_HEATING:   // the boiler well above the target (after steam): cooling down
       if (m->target_temp > 0 && m->temperature > m->target_temp + 3) return "COOLING";
+      if (m->readiness == BD_RD_READY && g_hold) return g_hold_rd == BD_RD_WARMING ? "WARMING UP" : "HEATING";
       return m->readiness == BD_RD_READY ? "READY" : "HEATING";
     case BD_RD_WARMING: return "WARMING UP";
     case BD_RD_STANDBY: return "STANDBY";
@@ -241,7 +272,7 @@ static float cur_temp(const bd_machine *m) {
 static const char *result_text(bd_result r) {
   switch (r) {
     case BD_OK: return "SENT";
-    case BD_ERR_OFFLINE: return "MACHINE OFFLINE";
+    case BD_ERR_OFFLINE: return bd_machine_state()->link == BD_LINK_ONLINE ? "MACHINE NOT READY YET" : "MACHINE OFFLINE";
     case BD_ERR_BUSY: return "MACHINE BUSY";
     case BD_ERR_RANGE: return "OUT OF RANGE";
     case BD_ERR_PROFILE_CHANGED: return "PROFILE CHANGED";
@@ -253,6 +284,7 @@ static const char *result_text(bd_result r) {
 // ---- Ready ---------------------------------------------------------------------------------------------------------
 static Header g_rh, g_sh, g_oh;   // Ready, Steam and Offline headers
 static lv_obj_t *g_temp, *g_temp_unit, *g_plan, *g_flush_btn, *g_flush_lbl, *g_note;
+static lv_obj_t *g_w_press, *g_w_scale, *g_w_water, *g_w_swater;   // warning markers (tags only, invisible)
 static Row g_r_prof, g_r_temp, g_r_stop, g_r_press, g_r_scale, g_r_water;
 static bd_preview *g_pv;   // the active profile's plan (PSRAM)
 static bool g_pv_ok;
@@ -317,6 +349,7 @@ static void open_edit_stop(lv_event_t *e);
 // the release after a hold, which turned the timed flush straight off again.
 static void on_flush(lv_event_t *e) {
   const bd_machine *m = bd_machine_state();
+  if (!m->commands_ready) { note(result_text(BD_ERR_OFFLINE)); return; }   // greyed out meanwhile; never sent
   const bool on = !strncmp(m->mode, "FLUSH", 5);
   const bd_result r = bd_flush_mode(lv_event_get_code(e) == LV_EVENT_LONG_PRESSED ? BD_FLUSH_TIMED : (on ? BD_FLUSH_OFF : BD_FLUSH_ON));
   if (r != BD_OK) note(result_text(r));
@@ -375,6 +408,10 @@ static void build_ready(lv_obj_t *scr) {
   tag(g_r_press.val, "value.pressure");
   tag(g_r_scale.val, "value.scale");
   tag(g_r_water.val, "value.water");
+  g_w_press = tag_marker(g_r_press.row, "warn.pressure");   // shown while the row's value is red (warn_step)
+  g_w_scale = tag_marker(g_r_scale.row, "warn.no_scale");
+  g_w_water = tag_marker(g_r_water.row, "warn.refill");
+  show(g_w_press, false); show(g_w_scale, false); show(g_w_water, false);
 
   lv_obj_set_pos(text(g_ready, &lg_mono_13, MUTED, "PLAN" " \xC2\xB7 " "PRESSURE \xE2\x80\x94  FLOW - -"), 24, 306);
   g_plan = lv_obj_create(g_ready);
@@ -390,6 +427,8 @@ static void build_ready(lv_obj_t *scr) {
   lv_obj_align(bp, LV_ALIGN_BOTTOM_RIGHT, -24, -24);
   lv_obj_t *bf = button(g_ready, "Flush", NULL, NULL);
   lv_obj_set_width(bf, 132);   // fixed: "Flushing" must not move it
+  lv_obj_set_style_border_color(bf, LEAD_STRONG, LV_STATE_DISABLED);   // until the machine takes commands
+  lv_obj_set_style_text_color(lv_obj_get_child(bf, 0), LEAD_STRONG, LV_STATE_DISABLED);
   lv_obj_add_event_cb(bf, on_flush, LV_EVENT_SHORT_CLICKED, NULL);
   lv_obj_add_event_cb(bf, on_flush, LV_EVENT_LONG_PRESSED, NULL);
   g_flush_btn = bf;
@@ -420,6 +459,20 @@ static void update_ready(const bd_machine *m) {
   row_set(&g_r_scale, b);
   if (on) snprintf(b, sizeof b, "%d %%", m->water_level); else snprintf(b, sizeof b, "%s", DASH);
   row_set(&g_r_water, b);
+  // brew temp, stop weight and flush: only once the machine takes commands (just after it comes back it answers
+  // status requests first); greyed out and not tappable until then
+  const bool can = on && m->commands_ready;
+  static int could = -1;
+  if (could != can) {
+    could = can;
+    Row *rs[] = {&g_r_temp, &g_r_stop};
+    for (Row *r : rs) {
+      if (can) lv_obj_add_flag(r->row, LV_OBJ_FLAG_CLICKABLE); else lv_obj_remove_flag(r->row, LV_OBJ_FLAG_CLICKABLE);
+      lv_obj_set_style_text_color(r->name, can ? INK : MUTED, 0);
+      lv_obj_set_style_text_color(r->val, can ? INK : MUTED, 0);
+    }
+    if (can) lv_obj_remove_state(g_flush_btn, LV_STATE_DISABLED); else lv_obj_add_state(g_flush_btn, LV_STATE_DISABLED);
+  }
   const bool mode_on = !strcmp(m->mode, "FLUSH"), flushing = !strcmp(m->mode, "FLUSH_AUTO");   // the mode only
   set_text(g_flush_lbl, mode_on ? "Flush on" : (flushing ? "Flushing" : "Flush"));
   static int red = -1;   // red (the accent) while flush mode is on or water runs, outlined otherwise
@@ -686,6 +739,8 @@ static void build_steam(lv_obj_t *scr) {
   row_init(&g_r_spress, col, "Pressure", false, NULL);
   row_init(&g_r_swater, col, "Water", false, NULL);
   tag(g_r_spress.val, "value.pressure");
+  g_w_swater = tag_marker(g_r_swater.row, "warn.refill");
+  show(g_w_swater, false);
   lv_obj_set_pos(text(g_steam, &lg_mono_13, MUTED, "BOILER \xE2\x80\x94  PRESSURE \xE2\x80\x94  SET POINT \xC2\xB7 \xC2\xB7 \xC2\xB7"), 24, 278);
   g_st_chart = lv_obj_create(g_steam);
   lv_obj_remove_style_all(g_st_chart);
@@ -870,6 +925,7 @@ static void on_step(lv_event_t *e) {
 static void on_set(lv_event_t *e) {
   (void)e;
   const bd_machine *m = bd_machine_state();
+  if (!m->commands_ready) { set_text(g_eh.right, result_text(BD_ERR_OFFLINE)); return; }   // never sent meanwhile
   const bd_result r = g_e_temp ? bd_set_brew_temp(m->profile_id, (int)g_e_val, true)
                                : bd_set_stop_weight(m->profile_id, g_e_val, true);
   if (r == BD_OK) lv_obj_add_flag(g_edit, LV_OBJ_FLAG_HIDDEN);
@@ -966,7 +1022,6 @@ static void wide_row(Row *r, lv_obj_t *col, const char *name, int w) {
   lv_obj_set_width(r->row, w);
   row_fit(r);
 }
-static void show(lv_obj_t *o, bool on) { if (on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); }
 
 static void build_offline(lv_obj_t *scr) {
   g_off_pg = layer(scr);
@@ -1434,6 +1489,36 @@ static void release_step(void) {
   }
 }
 
+// ---- Machine notices -----------------------------------------------------------------------------------------------
+// A notice from the machine ("Fill the water tank!", a profile saved, ...) over the header of any page, as an ink strip
+// with the text in capitals; it stops short of Ready's SETTINGS so the menu stays reachable. 8 s, a warning or an
+// error 15 s; a tap takes it away. The firmware-update notice is not shown here: Settings keeps it (Machine update).
+static lv_obj_t *g_ntc, *g_ntc_text;
+static uint32_t g_ntc_until;
+static void notice_close(lv_event_t *e) { (void)e; g_ntc_until = 0; show(g_ntc, false); }
+static void build_notice(void) {
+  g_ntc = rule(lv_layer_top(), 0, 0, 662, 52, INK);
+  lv_obj_add_flag(g_ntc, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(g_ntc, notice_close, LV_EVENT_CLICKED, NULL);
+  g_ntc_text = text(g_ntc, &lg_mono_14, PAPER, "");
+  tag(g_ntc_text, "info.notice");
+  lv_obj_set_pos(g_ntc_text, 24, 24);   // on the header's line
+  one_line(g_ntc_text, 662 - 48);
+  show(g_ntc, false);
+}
+static void notice_event(bd_notice_type type, const char *t) {
+  char b[160], u[128];
+  upper(u, sizeof u, t ? t : "");
+  snprintf(b, sizeof b, "%s%s%s", type == BD_NOTICE_ERROR ? "MACHINE ERROR" : type == BD_NOTICE_WARN ? "MACHINE WARNING" : "MACHINE", DOT, u);
+  set_text(g_ntc_text, b);
+  g_ntc_until = stamp(g_now + (type == BD_NOTICE_WARN || type == BD_NOTICE_ERROR ? 15000 : 8000));
+  show(g_ntc, true);
+  bd_log("ledger: notice %d: %s", (int)type, t ? t : "");
+}
+static void notice_step(void) {
+  if (g_ntc_until && (int32_t)(g_now - g_ntc_until) > 0) notice_close(NULL);
+}
+
 // ---- Standby -------------------------------------------------------------------------------------------------------
 // Dim: after DIM_MS without a touch and nothing running, an idle page (clock, boiler, state) at half brightness; it
 // moves a little every 2 min against image retention. Off: after OFF_MS without a touch, or OFF_AWAY_MS untouched while
@@ -1624,6 +1709,32 @@ static void build_update(void) {}
 static void update_step(void) {}
 #endif
 
+// ---- Warnings ------------------------------------------------------------------------------------------------------
+// Warnings, each a red value: pressure left in the system while idle (reads above 0.8 bar; off after 2 s at 0.8 or
+// less, so it does not flicker), no scale (a scale is set up but not connected), water below 20 % (Ready and Steam).
+static void warn_row(Row *r, lv_obj_t *marker, bool on) {
+  if (lv_obj_has_flag(marker, LV_OBJ_FLAG_HIDDEN) == !on) return;
+  show(marker, on);
+  lv_obj_set_style_text_color(r->val, on ? ACCENT : MUTED, 0);
+}
+static void warn_step(const bd_machine *m) {
+  static bool press;
+  static uint32_t low_since;
+  const bool on = m->link == BD_LINK_ONLINE;
+  const bool idle_home = on && !m->brewing && !m->steaming && !m->hot_water && !strcmp(m->mode, "HOME");
+  if (!idle_home) { press = false; low_since = 0; }
+  else if ((int)(bar(m->pressure) * 10 + 0.5f) > 8) { press = true; low_since = 0; }   // as the row reads it
+  else if (press) {
+    if (!low_since) low_since = stamp(g_now);
+    else if (g_now - low_since >= 2000) { press = false; low_since = 0; }
+  }
+  warn_row(&g_r_press, g_w_press, press);
+  warn_row(&g_r_scale, g_w_scale, on && !m->scale_present && m->scale_type != BD_SCALE_PREDICTIVE);
+  const bool low = on && m->water_level < 20;
+  warn_row(&g_r_water, g_w_water, low);
+  warn_row(&g_r_swater, g_w_swater, low);
+}
+
 // ---- what the core calls -------------------------------------------------------------------------------------------
 void bd_ui_init(void) {
   bd_lvgl9_setup();
@@ -1642,6 +1753,7 @@ void bd_ui_init(void) {
   build_kbd(scr);
   build_standby(scr);
   build_splash(scr);
+  build_notice();    // top layer, under the release frame
   build_release();
   build_update();   // top layer, over the release frame
 }
@@ -1652,7 +1764,10 @@ void bd_ui_tick(uint32_t now) {
   if (g_splash && !g_splash_until) g_splash_until = stamp(now + 5000);   // 5 s from when it is first shown
   if (g_splash && (int32_t)(now - g_splash_until) > 0) splash_close(NULL);
   const bd_machine *m = bd_machine_state();
-  if (bd_seq_machine() != seen_m || (g_word_held && now - g_drop_at >= 5000)) { seen_m = bd_seq_machine(); update_ready(m); }
+  const bool held = g_hold;
+  if (m->link == BD_LINK_ONLINE) heat_step(m);
+  if (bd_seq_machine() != seen_m || held != g_hold || (g_word_held && now - g_drop_at >= 5000)) { seen_m = bd_seq_machine(); update_ready(m); }
+  warn_step(m);
   if (bd_seq_shape() != seen_shape) {
     seen_shape = bd_seq_shape();
     g_pv_ok = g_pv && bd_active_shape()->id && bd_profile_preview(bd_active_shape(), PLAN_W, 110, g_pv);
@@ -1683,6 +1798,7 @@ void bd_ui_tick(uint32_t now) {
   }
   standby_step(m);
   release_step();
+  notice_step();
   update_step();
   bd_lvgl9_tick(now);
 }
@@ -1721,13 +1837,16 @@ void bd_ui_event(const bd_event *e) {
       break;
     }
     case BD_EV_PRESSURE_RELEASE: standby_wake(); release_event(e->u.release.count); break;
+    case BD_EV_NOTICE:
+      if (!e->u.notice.update) { standby_wake(); notice_event(e->u.notice.type, e->u.notice.text); }
+      break;
     case BD_EV_COMMAND:
       if (e->u.command.answer != BD_ANSWER_OK) note("THE MACHINE DID NOT TAKE IT");
       break;
 #ifdef BD_HAS_UPDATE_EVENT
     case BD_EV_UPDATE: update_event(e); break;
 #endif
-    default: break;   // notices, stored shots, Wi-Fi: not used yet
+    default: break;   // stored shots: not used yet
   }
 }
 

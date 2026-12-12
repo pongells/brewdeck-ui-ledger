@@ -28,8 +28,11 @@ Unofficial: not made by or affiliated with the Gaggiuino project.
 | **Standby:** after 10 min without a touch a clock at half brightness; after 30 min the screen goes off. A touch, a shot, steam, a flush or a machine notice wakes it. | |
 
 Also: **Ready** (boiler temperature; profile, brew temperature, stop weight, pressure, scale, water; the active
-profile's plan; Flush: tap for flush mode, hold for the timed flush), a **splash** at start, and **Wi-Fi** (the networks
-around, join with the on-screen keyboard, Forget; the machine address with the same keyboard). Screenshots from
+profile's plan; Flush: tap for flush mode, hold for the timed flush). Pressure left in the system, no scale and low
+water show as red values; after warming up, Ready shows once the boiler has held it for 30 s; brew temperature, stop
+weight and Flush are greyed out until the machine takes commands. **Machine notices** cover the header for a few
+seconds (a tap takes them away). A **splash** at start, and **Wi-Fi** (the networks around, join with the on-screen
+keyboard, Forget; the machine address with the same keyboard). Screenshots from
 Brewdeck's emulator (a fake machine with recorded data).
 
 ## Build
@@ -59,7 +62,7 @@ characters listed in that script: add a character there before using it in the U
 
 Ledger follows Brewdeck's feature list ([docs/ui-features.md](https://github.com/pongells/brewdeck/blob/main/docs/ui-features.md)).
 `ui/ui-features.txt` lists what it leaves out or does only in part (no shot review, history or notices list yet,
-no keypad, no display settings). Brewdeck's shared UI scenarios check the rest: `./checks.sh` writes the full table
+no keypad, no display settings; Brewdeck updates and other interfaces only from the start-up options). Brewdeck's shared UI scenarios check the rest: `./checks.sh` writes the full table
 (`checks/status.md`) and screenshots (`checks/sheet.html`); CI keeps them as the `ui-checks` artifact. They need a
 Brewdeck newer than v0.2.0 (`BREWDECK_REF`, or `BREWDECK=/path/to/brewdeck`); with v0.2.0 they are skipped.
 
