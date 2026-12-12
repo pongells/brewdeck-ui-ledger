@@ -10,13 +10,8 @@ P3    partial   temperature and weight; no last use
 P4    missing   no originals kept
 P5    partial   sends the select again (harmless)
 B2    partial   pressure, flow, weight; temperature only in the legend
-B3    missing
 B5    missing   drawn as a staircase
-V1    missing   no review
-V2    missing   no review to compare with
-V3    missing   no review
 V5    missing
-V6    missing   no review; the result closes on a tap or after 60 s
 N3    partial   on Settings (Machine update); no banner
 N4    missing
 U2    missing

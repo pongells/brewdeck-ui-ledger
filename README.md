@@ -17,7 +17,7 @@ Unofficial: not made by or affiliated with the Gaggiuino project.
 | | |
 |---|---|
 | ![Brewing](docs/images/brewing.png) | ![Done](docs/images/done.png) |
-| **Brewing:** time and weight (to the stop weight), a chart of pressure (ink), flow (grey) and weight (red) with the stop weight dotted. | **Done:** the result; a tap or 60 s goes back to Ready. |
+| **Brewing:** time and weight (to the stop weight), a chart of pressure (ink), flow (grey) and weight (red) with the stop weight dotted and the profile's targets in light grey. | **Review:** when the shot ends, the whole shot compared with the targets or the last shot of the profile (VS TARGET / VS LAST SHOT); a finger on the chart moves a cursor and the numbers follow it. CLOSE, 60 s untouched, or the brew switch going off after a shot that stopped by itself goes back to Ready. |
 | ![Steam](docs/images/steam.png) | ![Profiles](docs/images/profiles.png) |
 | **Steam:** boiler temperature, set point, time, pressure, water; a chart of the boiler and the pressure. | **Profiles:** every profile with its brew temperature and stop weight; a tap selects it (and saves it as the machine's boot profile). |
 | ![Editor](docs/images/editor.png) | ![Settings](docs/images/settings.png) |
@@ -62,7 +62,7 @@ characters listed in that script: add a character there before using it in the U
 ## Features
 
 Ledger follows Brewdeck's feature list ([docs/ui-features.md](https://github.com/pongells/brewdeck/blob/main/docs/ui-features.md)).
-`ui/ui-features.txt` lists what it leaves out or does only in part (no shot review, history or notices list yet,
+`ui/ui-features.txt` lists what it leaves out or does only in part (no shot history or notices list yet,
 no keypad, no display settings). Brewdeck's shared UI scenarios check the rest: `./checks.sh` writes the full table
 (`checks/status.md`) and screenshots (`checks/sheet.html`); CI keeps them as the `ui-checks` artifact. They need a
 Brewdeck newer than v0.2.0 (`BREWDECK_REF`, or `BREWDECK=/path/to/brewdeck`); with v0.2.0 they are skipped.

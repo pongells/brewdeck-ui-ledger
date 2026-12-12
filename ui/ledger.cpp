@@ -1,8 +1,9 @@
 // Ledger: a light, printed-looking UI for Gaggiuino machines, on the Brewdeck core (LVGL 9).
 // Paper background, black ink, one red accent; the one number that matters huge, the rest as a ledger of rows
-// with dotted leaders. Screens: Ready (temperature, settings, the profile's plan), Brewing (time, weight, chart),
-// Steam, Profiles (pick one), an editor for brew temperature / stop weight, Settings (Wi-Fi, the machine address,
-// Software: Brewdeck releases and the other interfaces), and a splash with the not-affiliated line.
+// with dotted leaders. Screens: Ready (temperature, settings, the profile's plan), Brewing (time, weight, chart; the
+// shot's review when it ends), Steam, Profiles (pick one), an editor for brew temperature / stop weight, Settings
+// (Wi-Fi, the machine address, Software: Brewdeck releases and the other interfaces), and a splash with the
+// not-affiliated line.
 // Everything runs on the UI task (see brewdeck_core.h). Build: ./emu.sh (emulator) or ./fw.sh <env> (firmware).
 #include <math.h>
 #include <stdio.h>
@@ -487,19 +488,59 @@ static void update_ready(const bd_machine *m) {
   }
 }
 
-// ---- Brewing -------------------------------------------------------------------------------------------------------
-// chart 752 x 200 at (24, 250): baseline at 190; pressure 18 px / bar (10 bar = 180 px), flow 36 px per ml/s,
-// weight scaled so the stop weight sits at 80 % of the height; time 40 s wide, then +15 s steps
+// ---- Brewing and the shot review -----------------------------------------------------------------------------------
+// One page. While brewing: time and weight (to the stop weight) huge, a chart of pressure (ink), flow (grey) and weight
+// (red) with the stop weight dotted and the profile's targets as grey lines; 40 s wide, then +15 s steps. When the shot
+// ends it becomes the review: "DONE · weight IN time" in the header, the whole shot fitted to the chart and compared
+// (thin lines) with the targets or the previous shot of the same profile (VS TARGET / VS LAST SHOT in the header; the
+// previous shot is asked for once, when the shot ends). A finger on the chart moves a cursor and the numbers follow it.
+// CLOSE, a tap outside the chart, 60 s untouched, or the brew switch going off after a shot that stopped by itself (stop
+// weight, end of the profile) go back to Ready.
+// Chart 752 x 200 at (24, 250): baseline at 190; pressure 18 px / bar (10 bar = 180 px), flow 36 px per ml/s, weight
+// scaled so the stop weight sits at 80 % of the height (the review: so the heaviest weight fits too).
 #define CH_W 752
 #define CH_H 200
 #define CH_BASE 190
 static Header g_bh;
-static lv_obj_t *g_time, *g_weight, *g_wunit, *g_chart, *g_lg_p, *g_lg_f, *g_lg_t;
+static lv_obj_t *g_time, *g_weight, *g_wunit, *g_chart, *g_lg_p, *g_lg_f, *g_lg_t, *g_rv_links, *g_rv_cmp;
 static int g_span = 40, g_last_x = -1;
-static float g_stop;
+static float g_stop, g_wmax = 50;
+static bool g_review, g_prev_asked, g_sw_armed;
+static int g_cmp;              // what the review compares with: 0 the targets, 1 the previous shot
+static int g_cur = -1;         // the review's cursor: a point index (-1 = the last one)
+static bd_shot *g_prev;        // the previous shot of this profile (PSRAM), when g_prev_state is BD_LOAD_OK
+static int g_prev_state;       // bd_load
+static uint32_t g_rv_touch;    // when the review was last touched (or opened)
 
 static int cx(int t10) { return (int)(t10 * (CH_W - 1) / (g_span * 10.0f) + 0.5f); }
-static float wmax(void) { return g_stop > 0 ? g_stop / 0.8f : 50; }
+// a point's height on the chart: 0 flow, 1 pressure, 2 weight, 3 target pressure, 4 target flow
+static int cy(const bd_shot_point *p, int k) {
+  const float v = k == 0 ? p->f * 3.6f : k == 1 ? p->p * 1.8f : k == 2 ? p->w / 10.0f / g_wmax * 180 : k == 3 ? p->tp * 1.8f : p->tf * 3.6f;
+  const int y = CH_BASE - (int)v;
+  return y < 0 ? 0 : y;
+}
+// one line of a shot, only the part in the area being redrawn; a target of 0 (that phase drives the other value)
+// breaks the line
+static void series(lv_layer_t *L, const lv_area_t *a, const bd_shot *s, int k, lv_color_t c, int w) {
+  lv_draw_line_dsc_t d;
+  lv_draw_line_dsc_init(&d);
+  d.color = c;
+  d.width = w;
+  d.round_start = d.round_end = 1;
+  const lv_area_t *clip = &L->_clip_area;
+  int px = -1, py = 0;
+  for (int i = 0; i < s->n; i++) {
+    const bd_shot_point *p = &s->pt[i];
+    if ((k == 3 && !p->tp) || (k == 4 && !p->tf)) { px = -1; continue; }
+    const int x = cx(p->t), y = cy(p, k);
+    if (x > CH_W - 1) break;
+    if (px >= 0 && !(x < clip->x1 - a->x1 - 8 || px > clip->x2 - a->x1 + 8)) {
+      d.p1.x = a->x1 + px; d.p1.y = a->y1 + py; d.p2.x = a->x1 + x; d.p2.y = a->y1 + y;
+      lv_draw_line(L, &d);
+    }
+    px = x; py = y;
+  }
+}
 
 static void chart_draw(lv_event_t *e) {
   lv_layer_t *L = lv_event_get_layer(e);
@@ -518,36 +559,43 @@ static void chart_draw(lv_event_t *e) {
   lv_draw_line(L, &d);
   if (g_stop > 0) {   // the stop weight: a dotted accent line
     d.color = ACCENT;
-    const int y = a.y1 + CH_BASE - (int)(g_stop / wmax() * 180);
+    const int y = a.y1 + CH_BASE - (int)(g_stop / g_wmax * 180);
     for (int x = 0; x < CH_W; x += 8) { d.p1.x = a.x1 + x; d.p2.x = a.x1 + x + 2; d.p1.y = d.p2.y = y; lv_draw_line(L, &d); }
   }
   const bd_shot *s = bd_live_shot();
-  if (!s || s->n < 2) return;
-  const lv_area_t *clip = &L->_clip_area;
-  for (int k = 0; k < 3; k++) {   // 0 flow (dashed look: thinner, muted), 1 pressure, 2 weight
-    d.color = k == 0 ? MUTED : (k == 1 ? INK : ACCENT);
-    d.width = k == 0 ? 2 : 3;
-    d.round_start = d.round_end = 1;
-    int px = -1, py = 0;
-    for (int i = 0; i < s->n; i++) {
-      const bd_shot_point *p = &s->pt[i];
-      const int x = cx(p->t);
-      int y;
-      if (k == 0) y = CH_BASE - (int)(p->f * 3.6f);
-      else if (k == 1) y = CH_BASE - (int)(p->p * 1.8f);
-      else y = CH_BASE - (int)(p->w / 10.0f / wmax() * 180);
-      if (y < 0) y = 0;
-      if (px >= 0 && !(x < clip->x1 - a.x1 - 8 || px > clip->x2 - a.x1 + 8)) {
-        d.p1.x = a.x1 + px; d.p1.y = a.y1 + py; d.p2.x = a.x1 + x; d.p2.y = a.y1 + y;
-        lv_draw_line(L, &d);
-      }
-      px = x; py = y;
-    }
+  // compared with, under the shot: the previous shot in thin lines (review), else the targets in grey
+  if (g_review && g_cmp == 1 && g_prev && g_prev_state == BD_LOAD_OK) {
+    series(L, &a, g_prev, 0, MUTED, 1);
+    series(L, &a, g_prev, 1, INK, 1);
+    series(L, &a, g_prev, 2, ACCENT, 1);
+  } else if (s) {
+    series(L, &a, s, 3, LEAD_STRONG, 2);
+    series(L, &a, s, 4, LEAD_SOFT, 2);
   }
-  d.color = INK;   // "now": a dotted vertical line at the newest point
+  if (!s || s->n < 2) return;
+  series(L, &a, s, 0, MUTED, 2);   // flow: thinner, grey
+  series(L, &a, s, 1, INK, 3);
+  series(L, &a, s, 2, ACCENT, 3);
+  d.color = INK;   // "now" while brewing, the cursor in the review: a dotted vertical line
   d.width = 1;
-  const int nx = a.x1 + cx(s->pt[s->n - 1].t);
+  const int i = g_review && g_cur >= 0 && g_cur < s->n ? g_cur : s->n - 1;
+  const int nx = a.x1 + cx(s->pt[i].t);
   for (int y = 0; y < CH_BASE; y += 6) { d.p1.x = d.p2.x = nx; d.p1.y = a.y1 + y; d.p2.y = a.y1 + y + 2; lv_draw_line(L, &d); }
+}
+
+// the numbers for one point: the newest while brewing, the cursor's in the review
+static void brew_values(const bd_shot_point *p) {
+  char b[48];
+  snprintf(b, sizeof b, "%.1f", p->t / 10.0f);
+  set_text(g_time, b);
+  snprintf(b, sizeof b, "%.1f", p->w / 10.0f);
+  set_text(g_weight, b);
+  snprintf(b, sizeof b, "\xE2\x80\x94 PRESSURE %.1f BAR", p->p / 10.0f);
+  set_text(g_lg_p, b);
+  snprintf(b, sizeof b, "\xE2\x80\x94 FLOW %.1f ML/S", p->f / 10.0f);
+  set_text(g_lg_f, b);
+  snprintf(b, sizeof b, "%.1f %sC", p->temp / 10.0f, DEG);
+  set_text(g_lg_t, b);
 }
 
 static void brew_close(lv_event_t *e) {
@@ -555,6 +603,68 @@ static void brew_close(lv_event_t *e) {
   if (!g_brew_done_at) return;   // a tap during the shot does nothing
   lv_obj_set_hidden(g_brew, true);
   g_brewing_shown = false;
+  g_sw_armed = false;
+}
+
+// the review fitted to the shot (and the previous one, once it is there): time axis, weight scale, the compare link
+static void review_fit(void) {
+  const bd_shot *s = bd_live_shot();
+  const bool prev = g_prev && g_prev_state == BD_LOAD_OK && g_prev->n > 0;
+  int t = s && s->n ? s->pt[s->n - 1].t : 0, w = s && s->n ? s->pt[s->n - 1].w : 0;
+  if (prev && g_cmp == 1) {
+    if (g_prev->pt[g_prev->n - 1].t > t) t = g_prev->pt[g_prev->n - 1].t;
+    for (int i = 0; i < g_prev->n; i++) if (g_prev->pt[i].w > w) w = g_prev->pt[i].w;
+  }
+  for (int i = 0; s && i < s->n; i++) if (s->pt[i].w > w) w = s->pt[i].w;
+  g_span = ((t + 49) / 50) * 5;   // whole 5 s
+  if (g_span < 10) g_span = 10;
+  g_wmax = g_stop > 0 ? g_stop / 0.8f : 50;
+  if (w / 10.0f / 0.9f > g_wmax) g_wmax = w / 10.0f / 0.9f;
+  if (!prev) g_cmp = 0;
+  show(g_rv_cmp, prev);
+  set_text(lv_obj_get_child(g_rv_cmp, 0), g_cmp ? "VS LAST SHOT" : "VS TARGET");
+  lv_obj_invalidate(g_chart);
+}
+static void on_cmp(lv_event_t *e) {
+  (void)e;
+  g_cmp = !g_cmp;
+  g_rv_touch = stamp(g_now);
+  review_fit();
+}
+// a finger on the chart (review): the cursor goes to the last point at or before it
+static void on_chart(lv_event_t *e) {
+  (void)e;
+  const bd_shot *s = bd_live_shot();
+  if (!g_review || !s || !s->n) return;
+  lv_point_t pt;
+  lv_indev_get_point(lv_indev_active(), &pt);
+  lv_area_t a;
+  lv_obj_get_coords(g_chart, &a);
+  const int t10 = (int)((pt.x - a.x1) * g_span * 10.0f / (CH_W - 1));
+  int i = 0;
+  while (i + 1 < s->n && s->pt[i + 1].t <= t10) i++;
+  g_rv_touch = stamp(g_now);
+  if (i == g_cur) return;
+  g_cur = i;
+  brew_values(&s->pt[i]);
+  lv_obj_invalidate(g_chart);
+}
+
+// a link in the header, like Ready's SETTINGS: mono, underlined, the header's height to touch
+static lv_obj_t *header_link(lv_obj_t *p, const char *t, lv_event_cb_t cb) {
+  lv_obj_t *o = lv_obj_create(p);
+  lv_obj_remove_style_all(o);
+  lv_obj_set_size(o, LV_SIZE_CONTENT, 50);
+  lv_obj_set_style_pad_hor(o, 12, 0);
+  lv_obj_set_style_bg_color(o, PRESSED, LV_STATE_PRESSED);
+  lv_obj_set_style_bg_opa(o, LV_OPA_COVER, LV_STATE_PRESSED);
+  lv_obj_set_clickable(o, true);
+  lv_obj_set_scrollable(o, false);
+  lv_obj_add_event_cb(o, cb, LV_EVENT_CLICKED, NULL);
+  lv_obj_t *l = text(o, &lg_mono_14, INK, t);
+  lv_obj_set_style_text_decor(l, LV_TEXT_DECOR_UNDERLINE, 0);
+  lv_obj_set_pos(l, 0, 23);   // the header's line
+  return o;
 }
 
 static void build_brew(lv_obj_t *scr) {
@@ -564,6 +674,16 @@ static void build_brew(lv_obj_t *scr) {
   lv_obj_add_event_cb(g_brew, brew_close, LV_EVENT_CLICKED, NULL);
   g_bh = header(g_brew);
   tag(g_bh.left, "value.state");
+  g_rv_links = lv_obj_create(g_brew);   // the review's links, where the profile name is while brewing
+  lv_obj_remove_style_all(g_rv_links);
+  lv_obj_set_size(g_rv_links, LV_SIZE_CONTENT, 50);
+  lv_obj_set_flex_flow(g_rv_links, LV_FLEX_FLOW_ROW);
+  lv_obj_set_scrollable(g_rv_links, false);
+  lv_obj_set_clickable(g_rv_links, false);
+  g_rv_cmp = header_link(g_rv_links, "VS TARGET", on_cmp);
+  tag(header_link(g_rv_links, "CLOSE", brew_close), "action.close");
+  lv_obj_align(g_rv_links, LV_ALIGN_TOP_RIGHT, -12, 1);
+  show(g_rv_links, false);
   lv_obj_t *t = row_box(g_brew);
   lv_obj_set_pos(t, 18, 56);
   g_time = text(t, &lg_c300_160, INK, "0.0");
@@ -582,8 +702,10 @@ static void build_brew(lv_obj_t *scr) {
   lv_obj_remove_style_all(g_chart);
   lv_obj_set_pos(g_chart, 24, 250);
   lv_obj_set_size(g_chart, CH_W, CH_H);
-  lv_obj_set_clickable(g_chart, false);
+  lv_obj_set_scrollable(g_chart, false);   // takes the touches (the review's cursor), never closes the page
   lv_obj_add_event_cb(g_chart, chart_draw, LV_EVENT_DRAW_MAIN, NULL);
+  lv_obj_add_event_cb(g_chart, on_chart, LV_EVENT_PRESSED, NULL);
+  lv_obj_add_event_cb(g_chart, on_chart, LV_EVENT_PRESSING, NULL);
   g_lg_p = text(g_brew, &lg_mono_13, INK, "");
   tag(g_lg_p, "value.pressure");
   lv_obj_set_pos(g_lg_p, 24, 450);
@@ -595,14 +717,31 @@ static void build_brew(lv_obj_t *scr) {
   lv_obj_set_hidden(g_brew, true);
 }
 
+static void brew_live(void) {   // the page in its brewing state (a new shot, or a late point after the end)
+  g_review = false;
+  g_cur = -1;
+  g_brew_done_at = 0;
+  g_sw_armed = false;
+  tag(g_brew, "screen.brewing");
+  show(g_rv_links, false);
+  show(g_bh.right, true);
+  set_text(g_bh.left, "BREWING");
+  g_wmax = g_stop > 0 ? g_stop / 0.8f : 50;
+  const bd_shot *s = bd_live_shot();
+  g_span = 40;
+  while (s && s->n && s->pt[s->n - 1].t > (g_span - 2) * 10) g_span += 15;
+  g_last_x = -1;
+  lv_obj_invalidate(g_chart);
+}
+
 static void brew_open(void) {
   const bd_machine *m = bd_machine_state();
   char b[64];
   g_stop = cur_stop(m);
-  g_span = 40;
-  g_last_x = -1;
-  g_brew_done_at = 0;
-  set_text(g_bh.left, "BREWING");
+  g_prev_asked = false;
+  g_prev_state = BD_LOAD_NONE;
+  g_cmp = 0;
+  brew_live();
   upper(b, sizeof b, m->running.name[0] ? m->running.name : m->profile_name);
   set_text(g_bh.right, b);
   if (g_stop > 0) snprintf(b, sizeof b, " / %.1f g", g_stop); else snprintf(b, sizeof b, " g");
@@ -612,22 +751,12 @@ static void brew_open(void) {
   lv_obj_set_hidden(g_brew, false);
   lv_obj_move_to_index(g_brew, -1);
   if (g_splash) lv_obj_move_to_index(g_splash, -1);
-  lv_obj_invalidate(g_chart);
   g_brewing_shown = true;
 }
 
 static void brew_point(const bd_shot_point *p) {
-  char b[48];
-  snprintf(b, sizeof b, "%.1f", p->t / 10.0f);
-  set_text(g_time, b);
-  snprintf(b, sizeof b, "%.1f", p->w / 10.0f);
-  set_text(g_weight, b);
-  snprintf(b, sizeof b, "\xE2\x80\x94 PRESSURE %.1f BAR", p->p / 10.0f);
-  set_text(g_lg_p, b);
-  snprintf(b, sizeof b, "\xE2\x80\x94 FLOW %.1f ML/S", p->f / 10.0f);
-  set_text(g_lg_f, b);
-  snprintf(b, sizeof b, "%.1f %sC", p->temp / 10.0f, DEG);
-  set_text(g_lg_t, b);
+  if (g_review) brew_live();   // a late point: the same shot carries on
+  brew_values(p);
   if (p->t > (g_span - 2) * 10) {   // near the right edge: grow the time axis (a full redraw, so in steps)
     while (p->t > (g_span - 2) * 10) g_span += 15;
     g_last_x = -1;
@@ -645,11 +774,52 @@ static void brew_point(const bd_shot_point *p) {
 
 static void brew_end(void) {
   const bd_shot *s = bd_live_shot();
+  const bd_machine *m = bd_machine_state();
   char b[48];
   if (s && s->n) snprintf(b, sizeof b, "DONE%s%.1f G IN %.1f S", DOT, s->pt[s->n - 1].w / 10.0f, s->dur10 / 10.0f);
   else snprintf(b, sizeof b, "DONE");
   set_text(g_bh.left, b);
-  g_brew_done_at = g_now ? g_now : 1;
+  g_brew_done_at = g_rv_touch = stamp(g_now);
+  // the previous shot of this profile, once per shot: after a late point the newest stored shot is this one
+  if (!g_prev_asked && s && s->n) {
+    g_prev_asked = true;
+    const char *prof = s->profile[0] ? s->profile : m->running.name[0] ? m->running.name : m->profile_name;
+    if (prof[0] && bd_load_previous_shot(prof, s->pt[s->n - 1].t) == BD_OK) g_prev_state = BD_LOAD_LOADING;
+  }
+  g_review = true;   // the review
+  g_cur = -1;
+  tag(g_brew, "screen.review");
+  show(g_bh.right, false);
+  show(g_rv_links, true);
+  if (s && s->n) brew_values(&s->pt[s->n - 1]);
+  review_fit();
+}
+
+// the answer to bd_load_previous_shot (only the one asked for this shot)
+static void prev_loaded(const bd_event *e) {
+  if (e->u.loaded.history || g_prev_state != BD_LOAD_LOADING) return;
+  if (!g_prev) g_prev = (bd_shot *)bd_alloc(sizeof(bd_shot), BD_MEM_PSRAM);
+  g_prev_state = e->u.loaded.state;
+  if (g_prev_state == BD_LOAD_OK) {
+    if (g_prev && e->u.loaded.shot) memcpy(g_prev, e->u.loaded.shot, sizeof *g_prev);
+    else g_prev_state = BD_LOAD_FAILED;
+  }
+  bd_log("ledger: previous shot %d", g_prev_state);
+  if (g_review) review_fit();
+}
+
+// the review closes after 60 s untouched, or when the brew switch goes off after a shot that stopped by itself: the
+// switch is still on then (seen on 1.5 s after the end arms it; a shot ended with the switch never arms it)
+static void review_step(const bd_machine *m) {
+  if (!g_brewing_shown || !g_brew_done_at) return;
+  if (g_now - g_rv_touch > 60000) { brew_close(NULL); return; }
+#ifdef BD_HAS_BREW_SWITCH
+  if (m->link != BD_LINK_ONLINE) { g_sw_armed = false; return; }
+  if (m->brew_switch) { if (g_now - g_brew_done_at >= 1500) g_sw_armed = true; }
+  else if (g_sw_armed) { bd_log("ledger: brew switch off after the shot"); brew_close(NULL); }
+#else
+  (void)m;
+#endif
 }
 
 // ---- Steam ---------------------------------------------------------------------------------------------------------
@@ -2061,7 +2231,7 @@ void bd_ui_tick(uint32_t now) {
     if (!lv_obj_is_hidden(g_prof)) fill_profiles();
   }
   if (g_note_until && now > g_note_until) { g_note_until = 0; lv_obj_set_hidden(g_note, true); }
-  if (g_brewing_shown && g_brew_done_at && now - g_brew_done_at > 60000) brew_close(NULL);
+  review_step(m);
   const bool steaming = m->link == BD_LINK_ONLINE && (m->steaming || !strcmp(m->mode, "STEAM"));
   if (steaming && !g_steam_shown) steam_open(m);
   else if (steaming) steam_step(m);
@@ -2091,8 +2261,6 @@ void bd_ui_event(const bd_event *e) {
     case BD_EV_SHOT_START: brew_open(); break;
     case BD_EV_SHOT_POINT:
       if (!g_brewing_shown) brew_open();
-      g_brew_done_at = 0;
-      set_text(g_bh.left, "BREWING");
       brew_point(e->u.point);
       break;
     case BD_EV_SHOT_END: if (g_brewing_shown) brew_end(); break;
@@ -2129,7 +2297,8 @@ void bd_ui_event(const bd_event *e) {
 #ifdef BD_HAS_UPDATE_EVENT
     case BD_EV_UPDATE: update_event(e); break;
 #endif
-    default: break;   // stored shots: not used yet
+    case BD_EV_SHOT_LOADED: prev_loaded(e); break;
+    default: break;
   }
 }
 
