@@ -1797,6 +1797,11 @@ static void on_sw_install(lv_event_t *e) {
 static void open_software(lv_event_t *e) {
   (void)e;
   g_swinst_at = 0;
+  // no check has answered yet (the core's first one waits 90 s after the start): ask now rather than show an empty page
+  if (bd_release_info()->state == BD_RELEASE_UNKNOWN) {
+    bd_release_check();
+    bd_log("ledger: release check (Software opened before the first check)");
+  }
   sw_fill();
   show(g_sw, true);
   lv_obj_move_to_index(g_sw, -1);
