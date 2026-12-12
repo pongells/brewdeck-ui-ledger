@@ -311,11 +311,15 @@ static void plan_draw(lv_event_t *e) {
   lv_draw_line(L, &d);
   for (int x = 0; x < PLAN_W; x += PLAN_W / 4) { d.p1.x = d.p2.x = a.x1 + x; d.p1.y = a.y1 + 104; d.p2.y = a.y1 + 110; lv_draw_line(L, &d); }
   if (!g_pv_ok) return;
-  for (int k = 0; k < BD_PV_SERIES; k++) {
-    if (k == BD_PV_PRESSURE_LIMIT || k == BD_PV_FLOW_LIMIT) continue;   // what a phase drives, not its limits
+  // what a phase only limits in light grey, 2 px, under what it drives in ink (a pressure-driven profile's flow is
+  // only a limit); pressure solid, flow dashed
+  static const int order[BD_PV_SERIES] = {BD_PV_PRESSURE_LIMIT, BD_PV_FLOW_LIMIT, BD_PV_PRESSURE, BD_PV_FLOW};
+  for (int oi = 0; oi < BD_PV_SERIES; oi++) {
+    const int k = order[oi];
     const bd_preview_series *s = &g_pv->s[k];
-    const bool flow = k == BD_PV_FLOW;
-    d.width = flow ? 2 : 3;
+    const bool flow = k == BD_PV_FLOW || k == BD_PV_FLOW_LIMIT, limit = k == BD_PV_PRESSURE_LIMIT || k == BD_PV_FLOW_LIMIT;
+    d.color = limit ? LEAD_STRONG : INK;
+    d.width = flow || limit ? 2 : 3;
     d.round_start = d.round_end = !flow;
     for (int g = 0; g < s->nseg; g++) {
       float phase = 0;   // dash pattern 6 on / 5 off along the flow line
@@ -383,7 +387,7 @@ static void build_ready(lv_obj_t *scr) {
   lv_obj_set_pos(g_note, 260, 24);
   lv_obj_set_hidden(g_note, true);
   lv_obj_t *t = row_box(g_ready);
-  lv_obj_set_pos(t, 18, 58);
+  lv_obj_set_pos(t, 18, 82);
   g_temp = text(t, &lg_c300_220, INK, "--");
   tag(g_temp, "value.boiler_temp");
   lv_obj_set_style_text_letter_space(g_temp, -4, 0);
@@ -415,7 +419,7 @@ static void build_ready(lv_obj_t *scr) {
   g_w_water = tag_marker(g_r_water.row, "warn.refill");
   show(g_w_press, false); show(g_w_scale, false); show(g_w_water, false);
 
-  lv_obj_set_pos(text(g_ready, &lg_mono_13, MUTED, "PLAN" " \xC2\xB7 " "PRESSURE \xE2\x80\x94  FLOW - -"), 24, 306);
+  lv_obj_set_pos(text(g_ready, &lg_mono_13, MUTED, "PRESSURE \xE2\x80\x94  FLOW ---  LIMITS GREY"), 24, 306);
   g_plan = lv_obj_create(g_ready);
   lv_obj_remove_style_all(g_plan);
   lv_obj_set_pos(g_plan, 24, 336);
@@ -685,14 +689,14 @@ static void build_brew(lv_obj_t *scr) {
   lv_obj_align(g_rv_links, LV_ALIGN_TOP_RIGHT, -12, 1);
   show(g_rv_links, false);
   lv_obj_t *t = row_box(g_brew);
-  lv_obj_set_pos(t, 18, 56);
+  lv_obj_set_pos(t, 18, 80);
   g_time = text(t, &lg_c300_160, INK, "0.0");
   tag(g_time, "value.shot_time");
   lv_obj_set_style_text_letter_space(g_time, -3, 0);
   lv_obj_t *u = text(t, &lg_400_36, INK, " s");
   lv_obj_set_style_pad_top(u, 96, 0);
   lv_obj_t *w = row_box(g_brew);
-  lv_obj_align(w, LV_ALIGN_TOP_RIGHT, -24, 56);
+  lv_obj_align(w, LV_ALIGN_TOP_RIGHT, -24, 80);
   g_weight = text(w, &lg_c600_160, ACCENT, "0.0");
   tag(g_weight, "value.weight");
   lv_obj_set_style_text_letter_space(g_weight, -3, 0);
@@ -892,7 +896,7 @@ static void build_steam(lv_obj_t *scr) {
   tag(g_sh.left, "value.state");
   set_text(g_sh.left, "STEAM");
   lv_obj_t *t = row_box(g_steam);
-  lv_obj_set_pos(t, 18, 58);
+  lv_obj_set_pos(t, 18, 82);
   g_st_temp = text(t, &lg_c300_220, INK, "--");
   tag(g_st_temp, "value.boiler_temp");
   lv_obj_set_style_text_letter_space(g_st_temp, -4, 0);
@@ -912,7 +916,7 @@ static void build_steam(lv_obj_t *scr) {
   tag(g_r_spress.val, "value.pressure");
   g_w_swater = tag_marker(g_r_swater.row, "warn.refill");
   show(g_w_swater, false);
-  lv_obj_set_pos(text(g_steam, &lg_mono_13, MUTED, "BOILER \xE2\x80\x94  PRESSURE \xE2\x80\x94  SET POINT \xC2\xB7 \xC2\xB7 \xC2\xB7"), 24, 278);
+  lv_obj_set_pos(text(g_steam, &lg_mono_13, MUTED, "BOILER \xE2\x80\x94  PRESSURE \xE2\x80\x94  SET POINT \xC2\xB7\xC2\xB7\xC2\xB7"), 24, 278);
   g_st_chart = lv_obj_create(g_steam);
   lv_obj_remove_style_all(g_st_chart);
   lv_obj_set_pos(g_st_chart, 24, 306);

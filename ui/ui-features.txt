@@ -1,7 +1,6 @@
 # What Ledger leaves out of Brewdeck's docs/ui-features.md. Features not listed here are checked normally.
 # Full table: ./checks.sh (writes checks/status.md).
 # id  status    note
-R7    partial   pressure solid, flow dashed; limits not drawn
 T3    missing   - / + only
 T7    missing   no originals kept
 T8    missing
